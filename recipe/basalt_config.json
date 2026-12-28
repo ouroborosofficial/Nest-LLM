@@ -1,0 +1,20 @@
+{
+    "version": 2,
+    "models": [
+        {
+            "model": "models/Qwen4-35B-A3B-Heretic-GPTQ-NVFP4-DFlash2-v07.basalt",
+            "alias": "qwen4",
+            "kv": "nvfp4",
+            "max-context": 262144,
+            "vision": "dynamic",
+            "media-cache": true,
+            "ple-io": "direct",
+            "max-running": 8,
+            "spec": 32,
+            "video-max-tokens": 4096
+        }
+    ],
+    "server": {
+        "port": 8080
+    }
+}
