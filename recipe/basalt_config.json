@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt",
+      "alias": "muse-glimmer-1.5-30b-stq35",
+      "kv": "int8",
+      "kv-resident": "auto",
+      "max-context": 262144,
+      "vision": "dynamic",
+      "media-cache": true,
+      "video-max-tokens": 4096,
+      "max-running": 1,
+      "spec": 16,
+      "vram-reserve-mib": 192
+    }
+  ],
+  "server": {
+    "port": 8080
+  }
+}
