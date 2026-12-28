@@ -1,124 +1,165 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/nest-logo-dark.png">
-    <img src="assets/nest-logo-light.png" alt="Nest-LLM" width="320">
-  </picture>
+  <a href="https://github.com/ouroborosofficial/Nest-LLM">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/nest-logo-dark.png">
+      <img src="assets/nest-logo-light.png" alt="Nest-LLM" width="220">
+    </picture>
+  </a>
 </p>
 
-<p align="center">
-  <strong>Ouroboros's customized NVIDIA Blackwell (<code>sm_120</code>) local LLM inference engine &amp; hardware-matched 16 GB GPU recipe hub.</strong>
-</p>
+> **Part of [`ouroborosofficial/Nest-LLM`](https://github.com/ouroborosofficial/Nest-LLM)** — [← Hardware Flowchart Hub (`main`)](https://github.com/ouroborosofficial/Nest-LLM/tree/main) | [Muse Glimmer 1.5 16 GB Recipe (`recipe/muse-glimmer-30b-16gb`)](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)
 
-> **Built on upstream [Basalt](https://github.com/jesdga95/basalt)** (`v0.11.0+`, MIT License, Copyright © 2026 Jesús Gulfo) with **`+7,269` lines of custom Blackwell CUDA/C++ engine code across 65 files** (load-time **NVFP-Dual** & **NVFP4 `4.5 bpw`** int8 Tensor Core quantizers, gateless `relu²` EXL3 extensions, SMEM candidate-selector caching, wave-exact STQ prefill, and upcoming native looped-layer & looped DFlash-2 execution). Splitting into **Nest-LLM** keeps our engine modifications clearly distinct from upstream Basalt and puts every supported model + hardware recipe into one clean branch flowchart.
+# Terminal-Bench 2.1 Full Audit: Muse Glimmer 1.5 30B (`STQ-NVFP-Dual 16 GB`) on Nest-LLM
 
----
+Full 89-task agentic benchmark verification of **[`ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB`](https://huggingface.co/ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB)** running on a **single consumer RTX 5080 16 GB** via **Nest-LLM** (`262,144` context, `--kv int8 --kv-resident auto`, `--spec 16` 100%-lossless NVFP-Dual DFlash-2, `reasoning_effort=xhigh`, Pi agent).
 
-## Hardware Flowchart — Pick Your System, Jump to Your Branch
-
-**Build `main` once** — the single `Nest-LLM` binary runs **every** recipe below. Follow your hardware down to your branch:
-
-```mermaid
-flowchart TD
-    START["Your Rig: Single 16 GB NVIDIA Blackwell GPU<br/>(RTX 5080 / RTX 5070 Ti / RTX 5060 Ti 16 GB)"] --> RAM{"How much System RAM do you have?"}
-
-    RAM -->|"16 GB - 24 GB RAM"| M_ONLY["recipe/muse-glimmer-30b-16gb<br/>Muse Glimmer 1.5 30B Dense<br/>~1-2 GiB RAM | 262K ctx | Vision + Video<br/>194 - 1,032 tok/s"]
-
-    RAM -->|"32 GB RAM"| GOAL32{"What matters most?"}
-    GOAL32 -->|"Max Dense 30B Intelligence<br/>+ Low RAM Footprint"| M32["recipe/muse-glimmer-30b-16gb<br/>Muse Glimmer 1.5 30B (STQ-NVFP-Dual)<br/>194 - 1,032 tok/s | 262K | Vision + Video"]
-    GOAL32 -->|"Fastest Speed + 8 Parallel Agents<br/>+ Up to 1M Context"| Q32["recipe/qwen4-35b-16gb<br/>Qwen4-35B-A3B (GPTQ-NVFP4 + DFlash2)<br/>406 - 1,622 tok/s | 262K-1M | Vision + Video"]
-    GOAL32 -->|"95B MoE Frontier Tier<br/>ZERO SSD on 32 GB RAM"| N32["recipe/mistral5-nano-95b-32gb<br/>Mistral-5-Nano 95B Zipf3-EXL3 v2<br/>19.3 GiB RAM (0% SSD) | 262K | Vision<br/>214 - 662 tok/s | P3/P4 10/10"]
-
-    RAM -->|"48 GB - 64 GB+ RAM"| GOAL64{"What matters most?"}
-    GOAL64 -->|"95B MoE Max Fidelity (3.12 bpw EXL3)<br/>+ 512K Lossless FP8 Context"| N64["recipe/mistral5-nano-95b-64gb<br/>Mistral-5-Nano 95B V4 (EXL3 + NVFP4 Trunk)<br/>219 - 282 tok/s | 512K | Vision"]
-    GOAL64 -->|"Max Dense 30B Intelligence<br/>(194 - 1,032 tok/s)"| M64["recipe/muse-glimmer-30b-16gb"]
-    GOAL64 -->|"Max Speed & 8-Agent Throughput<br/>(406 - 1,622 tok/s)"| Q64["recipe/qwen4-35b-16gb"]
-```
+![Muse Glimmer 1.5 30B Terminal-Bench 2.1 Results](evidence/muse_glimmer_16gb_tb21_chart.png)
 
 ---
 
-## Supported Recipes & Verified 16 GB RTX 5080 Matrix
+## Executive Summary (OpenEvals 88-Task Protocol)
 
-Click any **Recipe Branch** below to go straight to its dedicated landing page, configs, download commands, and launch scripts:
-
-| Recipe Branch | Model & Architecture | Min VRAM | Min System RAM | Pack Size | Context | Modalities | Measured Decode (RTX 5080) | Measured Prefill | Quality vs BF16 | Hugging Face Pack |
-|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
-| **[`recipe/muse-glimmer-30b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)** | **Muse Glimmer 1.5 30B** *(Dense, STQ-NVFP-Dual)* | **16 GB** | **16 GB** *(~1–2 GiB live)* | `15.32 GiB` | **152K pure VRAM / 262K hybrid** | Text + Image + **Video** | **194–1,032 tok/s** *(429.6 weighted)* | **4,425 tok/s** *(pp16k)* | **TB2.1 `84.9%`** *(83.0% strict /88)* · KLD `0.03635` ([audit](https://github.com/ouroborosofficial/Nest-LLM/tree/tests/muse-glimmer-30b-tb21)) | [`ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB`](https://huggingface.co/ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB) |
-| **[`recipe/qwen4-35b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/qwen4-35b-16gb)** | **Qwen4-35B-A3B** *(MoE, GPTQ-NVFP4 + DFlash2)* | **16 GB** | **32 GB** *(48 GB+ rec for 8×64K)* | `32.0 GiB` | **262K prod / 1M tested** | Text + Image + **Video** | **406–1,622 tok/s** *(876 @ 8 agents)* | **24,168 tok/s** *(pp16k)* | **KLD `0.0467`** *(93% Top-1, 0/5 ref)* | [`sandpies/Qwen4-35B-A3B-Heretic-Calib-NVFP4-Basalt`](https://huggingface.co/sandpies/Qwen4-35B-A3B-Heretic-Calib-NVFP4-Basalt) |
-| **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)** | **Mistral-5-Nano 95B-A7B** *(MoE V4, 3.12 bpw EXL3 + NVFP4 trunk)* | **16 GB** | **48–64 GB** *(~35 GiB RAM comp.)* | `41.84 GiB` | **512K FP8** *(lossless)* | Text + Image | **219–282 tok/s** *(65.8% MTP acc)* | **3,463–3,783 tok/s** | **KLD `0.0442`** *(`0.0383` w/ MXFP8 attn)* | [`ouroborosofficial/nemochonk-nano-95b`](https://huggingface.co/ouroborosofficial/nemochonk-nano-95b) |
-| **[`recipe/mistral5-nano-95b-32gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-32gb)** | **Mistral-5-Nano 95B-A7B** *(32 GB ZERO-SSD `Zipf3-EXL3 v2`)* | **16 GB** | **32 GB** *(`19.34 GiB` RAM, **`0.0%` SSD**)* | `32.66 GiB` *(25.25G)* / `34.91 GiB` *(27.50G)* | **262K FP8** | Text + Image | **214–662 tok/s** *(32 GB)* · **227–697 tok/s** *(48–64 GB)* | **3,107–3,956 tok/s** *(pp16k)* | **P3 `10/10` · P4 `10/10`** · Asst KLD **`0.0466`** *(27.5G)* / **`0.0642`** *(25.25G)* | [`ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB`](https://huggingface.co/ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB) |
-
-> **Hardware tip (Max iGPU / Headless Bonus):** Plugging your monitor into your motherboard's CPU iGPU (e.g. Ryzen 9000/7000 iGPU or Intel iGPU) drops desktop GPU VRAM from `~1.4 GiB` to **`0 MiB`** — unlocking **152K 100% pure-VRAM** on Muse Glimmer 1.5 and extra GPU-resident experts on MoE models with zero hardware modifications.
-
----
-
-## Build Once, Run Any Recipe
-
-Every recipe branch shares the exact same unified **Nest-LLM** engine on `main` (requires NVIDIA Blackwell `sm_120`, CUDA 13.0+, NVIDIA R580+ driver, CMake 3.30+, Ninja, and [uv](https://docs.astral.sh/uv/getting-started/installation/)).
-
-```bash
-git clone https://github.com/ouroborosofficial/Nest-LLM.git
-cd Nest-LLM
-```
-
-**Windows (MSVC 2022 BuildTools + CUDA 13.0+ + Ninja):**
-```bat
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
-cmake --build build --target basalt basalt-bench basalt-vision -j 16
-uv sync
-```
-
-**Linux / WSL2 (GCC 13+ + CUDA 13.0+ + Ninja):**
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
-cmake --build build --target basalt basalt-bench basalt-vision -j $(nproc)
-uv sync
-```
-
-**Verify your machine & video stack:**
-```bash
-./bin/basalt doctor
-```
-*(For **native video input** on Windows, copy the 7 shared FFmpeg 9.x DLLs — `avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll` from an `ffmpeg-release-full-shared` archive — next to `basalt.exe` and `basalt-vision.exe`.)*
-
-Then switch to (or copy the config from) your chosen recipe branch above and run:
-```bash
-./bin/basalt serve --config recipe/basalt_config.json
-```
+| Metric | Value | Notes |
+|---|---:|---|
+| **OE-88 Graded Pass Rate** | **`73 / 86 = 84.9%`** | 95% t-CI **`[77.2%, 92.6%]`** (excl. `install-windows-3.11` & 2 infra errors) |
+| **OE-88 Strict `/88` Floor** | **`73 / 88 = 83.0%`** | 95% t-CI `[75.0%, 91.0%]` (counting both Debian EOL infra errors as fails) |
+| **All-89 Raw (incl. `install-windows-3.11`)** | `73 / 87 = 83.9%` (`82.0%` strict) | `install-windows-3.11` failed (excluded by OpenEvals) |
+| **Genuine Model Failures (OE-88)** | **`5`** | `db-wal-recovery`, `extract-elf`, `gcode-to-text`, `raman-fitting`, `torch-pipeline-parallelism` |
+| **Timeouts at Stricter `1.0×` Limit** | **`8`** | `extract-moves-from-video`, `financial-document-processor`, `fix-ocaml-gc`, `headless-terminal`, `make-doom-for-mips`, `protein-assembly`, `query-optimize`, `train-fasttext` *(OpenEvals uses `2.5×`)* |
+| **Docker / OS Infra Errors** | **`2`** | `qemu-alpine-ssh`, `qemu-startup` (Debian Bullseye EOL `apt-get` 404 during Pi install) |
+| **Total Tokens Processed** | **`126.36M` in / `1.99M` out** | **`97.6%` KV cache hit rate** over **`13.80` wall hours** (`-n 1` sequential) |
 
 ---
 
-## What Nest-LLM Adds Over Upstream Basalt
+## Side-by-Side Comparison vs OpenEvals Official Leaderboard
 
-| Innovation | Where It Applies | Impact |
-|---|---|---|
-| **Load-Time `NVFP-Dual` (`nvfp25_mix`, 2.50 / 3.50 bpw)** | Muse Glimmer 1.5 DFlash-2 & Qwen4 DFlash-2 | Frees **`830–909 MiB` VRAM** (`100%` target-lossless, `0.000000` KLD delta, bitwise greedy parity) — makes 30B Dense + DFlash-2 + 262K fit on 16 GB! Full spec: [`docs/nvfp-dual-quantization.md`](docs/nvfp-dual-quantization.md) |
-| **SMEM Candidate-Selector Cache (`BASALT_CAND_SMEM=1`)** | Muse Glimmer 1.5 pinned host selector | Cuts pinned PCIe selector fetch from **`442.8 us → 45.5 us` (`9.74×` faster)** with bit-identical drafts |
-| **Wave-Exact STQ Prefill & Named-Barrier Fused Norm** | Muse Glimmer 1.5 (`stq_prompt_mxfp8`) | Lifts 16K/65K prefill to **`4,430 / 3,719 tok/s`** on a single RTX 5080 |
-| **Load-Time Blackwell `NVFP4` (`4.5 bpw`) Dense Trunk** | Mistral-5-Nano 95B (`BASALT_MISTRAL5_NVFP3=nvfp4`) | 4-op branchless E2M1 + 1-op IEEE `UE4M3` int8 TC MMVQ; frees **`1.42 GiB` VRAM (+638 GPU EXL3 experts)** at **`0.0442` KLD** (`0.0383` w/ `nvfp4+gdp`) |
-| **Gateless `relu²` EXL3 (`v6` & `v8`) + `EXL3_K8/10/12` Dense Trunk** | Mistral-5-Nano 95B (`type 166` + mixed-width `v8`) | Single binary runs uniform `v6` (`3,783 tok/s` pp16k) AND mixed-width `v8` + `EXL3_K8/10/12` dense + 5-draft MTP + 15-thread AVX-512 parallel CPU EXL3 (`90.5 GB/s`) |
-| **32 GB ZERO-SSD GPU-Homed Engine Fix (`NEST_MISTRAL5_HOME_CHUNK`)** | Mistral-5-Nano 95B `Zipf3-EXL3 v2` (32 GB RAM PCs) | Fixes 4 upstream GPU-homed starvation bugs (`main_homes_in`, `home_chunk=2048`, `beside_homes` shrink, `fit_ext_slots` regrow): cuts RAM **`-2.12 GiB` (`file=0.0%`)**, lifts GPU slots `89→148`, **`117→214 conv / 134→662 struct / 2,357→3,386 pp16k`** |
-| **`Zipf3-EXL3 v2` VRAM-Aligned Mixed-Width Builder** | Mistral-5-Nano 95B 32 GB RAM Edition | [`tools/build_ouroboros_32gb_zipf.py`](tools/build_ouroboros_32gb_zipf.py) splices `3,838–7,483` full `3.12 bpw` experts (`100%` MTP + GSQ-RCO + `mistral5-72x512.prof` VRAM-hot Zipf head) into `v8` GSQ-RCO (`Asst KLD 0.0466–0.0642`, P3/P4 `10/10`) |
-| **Universal Local System Prompt Guard** | OpenAI & Anthropic API server (`serve/`) | Prevents external client wrappers from leaking broken tool schemas / wrong model identity into local reasoning models |
+Snapshot: [`OpenEvals/local-llm-leaderboard`](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) (`2026-12-27`, archived verbatim in [`evidence/openevals_tb21_snapshot.json`](evidence/openevals_tb21_snapshot.json)).
 
----
-
-## Repository & Branch Map
-
-- **`main`** — Unified Nest-LLM engine source + this Hardware Flowchart Hub
-- **[`recipe/muse-glimmer-30b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)** — Muse Glimmer 1.5 30B (16 GB VRAM, 16 GB+ RAM, 152K pure / 262K hybrid, Vision + Video)
-- **[`recipe/qwen4-35b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/qwen4-35b-16gb)** — Qwen4-35B-A3B (16 GB VRAM, 32–48 GB+ RAM, 262K–1M, 8-agent concurrency, Vision + Video)
-- **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)** — Mistral-5-Nano 95B V4 (16 GB VRAM, 48–64 GB+ RAM, 512K FP8, 3.12 bpw EXL3 + NVFP4 trunk, Vision)
-- **[`recipe/mistral5-nano-95b-32gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-32gb)** — Mistral-5-Nano 95B 32 GB RAM Edition (`Zipf3-EXL3`, 16 GB VRAM, 32 GB RAM, 262K FP8, Vision + s125 5-tok MTP)
-
-- **[`tests/muse-glimmer-30b-tb21`](https://github.com/ouroborosofficial/Nest-LLM/tree/tests/muse-glimmer-30b-tb21)** — Full 89-task Terminal-Bench 2.1 audit & raw Harbor evidence for Muse Glimmer 1.5 30B (`84.9%` OE-88 / `83.0%` strict `/88`)
-
-**Companion Research Repo (Training / Loopification):**
-- **[`ouroborosofficial/muse-glimmer-loop`](https://github.com/ouroborosofficial/muse-glimmer-loop)** — **Ouroboros Viper-1** (mid-block gated looped Muse Glimmer 1.5 30B, `52L → 64L → 76L` at zero extra weight VRAM) & **Looped DFlash-2** (`K=2` iterative block-diffusion drafter for Qwen4 & Muse).
+| Model / Pack | Engine | VRAM / File | Effort | TB2.1 (88-task) | 95% CI | Decode Speed |
+|---|---|---:|---|---:|---|---:|
+| **Ours — `Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB`** | **Nest-LLM (16 GB)** | **15.6 GB VRAM** | `xhigh` | **`84.9%`** *(83.0% strict)* | `[77.2, 92.6]` | **`194.8` conv / `1,032.3` struct tok/s** |
+| OpenEvals `Muse Glimmer 1.5 Q8_0` | llama.cpp | 38 GB / 33.3 GB | `xhigh` | `80.7%` (71/88) | `[72.3, 89.1]` | `45.7 tok/s` |
+| OpenEvals `#1 <= 16 GB`: `Ora 2.5bpw` | llama.cpp | 13.5 GB | `xhigh` | `80.7%` (71/88) | `[72.3, 89.1]` | `41.9 tok/s` |
+| OpenEvals `#2 <= 16 GB`: `Ora 3.1bpw` | llama.cpp | 15.3 GB | `xhigh` | `80.5%` (70/87) | `[72.0, 89.0]` | `43.6 tok/s` |
+| OpenEvals `Meta Official NVFP4` | vLLM | 24 GB | `xhigh` | `78.4%` (69/88) | `[69.6, 87.2]` | `57.8 tok/s` |
+| OpenEvals `IQ2_S <= 16 GB` | llama.cpp | <=16 GB | `xhigh` | `77.3%` (68/88) | — | `59.0 tok/s` |
+| OpenEvals `IQ3_S <= 16 GB` | llama.cpp | <=16 GB | `xhigh` | `76.1%` (67/88) | — | `52.0 tok/s` |
 
 ---
 
-## Credits & License
+## Transparent Methodology & Caveats
 
-- **Upstream Engine:** Built on [**Basalt**](https://github.com/jesdga95/basalt) by **Jesús Gulfo** (MIT License — preserved verbatim in [`LICENSE`](LICENSE); original upstream README archived at [`docs/UPSTREAM_BASALT_README.md`](docs/UPSTREAM_BASALT_README.md)).
-- **Base Models & Quant Contributors:** Meta (`Muse-Glimmer-1.5-30B`), Mistral AI (`Mistral-5-Nano`), Qwen (`Qwen4-35B-A3B`), [`florian862-art`](https://huggingface.co/florian862-art) (base STQ-3.50bpw-Attn4.00 pack), [`abliter8-ai`](https://huggingface.co/abliter8-ai) (GSQ-RCO `v8` EXL3 + `s125` 5-token MTP), [`turboderp`](https://huggingface.co/turboderp) (`exllamav3` 3.12 bpw EXL3), [`sandpies`](https://huggingface.co/sandpies) (GPTQ-NVFP4 Qwen4), [`synthetic0x`](https://huggingface.co/synthetic0x) & [`L3Digital`](https://huggingface.co/L3Digital) (Heretic abliteration), [`incoai`](https://huggingface.co/incoai) & [`z-lab`](https://github.com/z-lab/dflash) (DFlash-2).
+We publish every detail needed to judge the numbers honestly:
+1. **Confidence interval overlap:** `84.9%` (`[77.2%, 92.6%]`) and OpenEvals `Q8_0` (`80.7%`, `[72.3%, 89.1%]`) have overlapping 95% CIs on an 88-task binary benchmark. The scientifically rigorous takeaway is **zero accuracy loss vs full 38 GB `Q8_0`** (and comfortably ahead of Meta's official 24 GB `NVFP4` at `78.4%`) while running **4.6×–24× faster** on a single 16 GB consumer GPU.
+2. **Harbor / Pi version difference:** Our run used **Pi `1.12.0`** via Harbor (`harborframework/terminal-bench-2.1`); OpenEvals' December snapshot used **Pi `1.10.0`**.
+3. **Stricter timeout handicap on our run:** We ran default **`1.0×` task timeouts** (causing `8` timeouts, vs only `5` genuine model fails!), whereas OpenEvals grants **`2.5×` time limits** on Terminal-Bench 2.1.
+4. **Two infra errors:** `qemu-alpine-ssh` and `qemu-startup` use EOL Debian Bullseye containers where Pi's `apt-get install curl` returns HTTP 404. We report both **graded (`73/86 = 84.9%`)** and **strict `/88` floor (`73/88 = 83.0%`)** everywhere.
+5. **Hardware:** Single stock 360 W **RTX 5080 16 GB** on a PCIe 4.0 x16 riser, AMD Ryzen 9 9950X3D (monitor on iGPU = `0 MiB` desktop VRAM), Windows 11 + WSL2 Docker.
+
+---
+
+## Raw Evidence Files
+
+- [`evidence/muse_glimmer_16gb_tb21_chart.png`](evidence/muse_glimmer_16gb_tb21_chart.png) — High-resolution comparison & Pareto chart
+- [`evidence/museglimmer_tb21_full_audit.json`](evidence/museglimmer_tb21_full_audit.json) — Complete machine-readable audit (summary, CI, hardware, all 89 tasks)
+- [`evidence/museglimmer_tb21_per_task.csv`](evidence/museglimmer_tb21_per_task.csv) — 89-row CSV of every Harbor trial
+- [`evidence/harbor_result_top.json`](evidence/harbor_result_top.json) — Verbatim top-level Harbor `result.json`
+- [`evidence/openevals_tb21_snapshot.json`](evidence/openevals_tb21_snapshot.json) — Verbatim OpenEvals TB2.1 baseline snapshot (`2026-12-27`)
+- [`evidence/run_tb21_full.py`](evidence/run_tb21_full.py) & [`evidence/basalt_config_used.json`](evidence/basalt_config_used.json) — Exact runner script & 262K server config
+
+---
+
+## Complete 89-Task Per-Task Audit Table
+
+| # | Task | OE-88 | Status | Wall (s) | Input Tok | Cache Hit | Output Tok | Notes |
+|---:|---|:---:|---|---:|---:|---:|---:|---|
+| 1 | `adaptive-rejection-sampler` | Yes | **PASS** | 379 | 1,096,845 | 97.6% | 36,100 |  |
+| 2 | `bn-fit-modify` | Yes | **PASS** | 212 | 417,177 | 95.3% | 13,553 |  |
+| 3 | `break-filter-js-from-html` | Yes | **PASS** | 212 | 211,711 | 96.7% | 12,366 |  |
+| 4 | `build-cython-ext` | Yes | **PASS** | 361 | 6,832,063 | 98.3% | 22,448 |  |
+| 5 | `build-pmars` | Yes | **PASS** | 121 | 303,654 | 91.8% | 3,771 |  |
+| 6 | `build-pov-ray` | Yes | **PASS** | 451 | 2,282,307 | 96.6% | 14,491 |  |
+| 7 | `caffe-cifar-10` | Yes | **PASS** | 1006 | 1,053,239 | 95.1% | 9,463 |  |
+| 8 | `cancel-async-tasks` | Yes | **PASS** | 212 | 317,746 | 97.1% | 17,683 |  |
+| 9 | `chess-best-move` | Yes | **PASS** | 134 | 138,929 | 90.6% | 6,040 |  |
+| 10 | `circuit-fibsqrt` | Yes | **PASS** | 271 | 306,092 | 98.0% | 26,734 |  |
+| 11 | `cobol-modernization` | Yes | **PASS** | 619 | 3,742,770 | 98.8% | 82,469 |  |
+| 12 | `code-from-image` | Yes | **PASS** | 240 | 805,847 | 95.1% | 20,048 |  |
+| 13 | `compile-compcert` | Yes | **PASS** | 1226 | 2,081,148 | 97.5% | 11,582 |  |
+| 14 | `configure-git-webserver` | Yes | **PASS** | 194 | 337,036 | 94.1% | 12,699 |  |
+| 15 | `constraints-scheduling` | Yes | **PASS** | 98 | 33,481 | 84.6% | 4,429 |  |
+| 16 | `count-dataset-tokens` | Yes | **PASS** | 156 | 120,044 | 91.3% | 4,916 |  |
+| 17 | `crack-7z-hash` | Yes | **PASS** | 182 | 508,978 | 91.6% | 2,522 |  |
+| 18 | `custom-memory-heap-crash` | Yes | **PASS** | 211 | 646,061 | 91.5% | 9,451 |  |
+| 19 | `db-wal-recovery` | Yes | **FAIL** | 153 | 297,905 | 89.9% | 10,589 |  |
+| 20 | `distribution-search` | Yes | **PASS** | 123 | 56,811 | 90.7% | 7,418 |  |
+| 21 | `dna-assembly` | Yes | **PASS** | 293 | 524,232 | 94.0% | 28,852 |  |
+| 22 | `dna-insert` | Yes | **PASS** | 332 | 888,558 | 97.5% | 34,626 |  |
+| 23 | `extract-elf` | Yes | **FAIL** | 214 | 331,105 | 94.0% | 17,726 |  |
+| 24 | `extract-moves-from-video` | Yes | **TIMEOUT (1.0x)** | 1810 | 5,449,180 | 98.3% | 45,709 | AgentTimeoutError |
+| 25 | `feal-differential-cryptanalysis` | Yes | **PASS** | 177 | 210,272 | 94.6% | 15,511 |  |
+| 26 | `feal-linear-cryptanalysis` | Yes | **PASS** | 480 | 581,714 | 96.3% | 31,237 |  |
+| 27 | `filter-js-from-html` | Yes | **PASS** | 710 | 1,747,288 | 99.0% | 63,799 |  |
+| 28 | `financial-document-processor` | Yes | **TIMEOUT (1.0x)** | 1237 | 1,907,315 | 96.8% | 21,343 | AgentTimeoutError |
+| 29 | `fix-code-vulnerability` | Yes | **PASS** | 101 | 106,848 | 89.7% | 2,641 |  |
+| 30 | `fix-git` | Yes | **PASS** | 85 | 42,896 | 85.5% | 1,516 |  |
+| 31 | `fix-ocaml-gc` | Yes | **TIMEOUT (1.0x)** | 3624 | 1,650,813 | 95.4% | 8,946 | AgentTimeoutError |
+| 32 | `gcode-to-text` | Yes | **FAIL** | 745 | 6,355,488 | 98.3% | 89,363 |  |
+| 33 | `git-leak-recovery` | Yes | **PASS** | 116 | 69,167 | 85.0% | 3,600 |  |
+| 34 | `git-multibranch` | Yes | **PASS** | 227 | 171,159 | 88.6% | 7,483 |  |
+| 35 | `gpt2-codegolf` | Yes | **PASS** | 719 | 4,551,517 | 98.6% | 76,989 |  |
+| 36 | `headless-terminal` | Yes | **TIMEOUT (1.0x)** | 944 | 27,582 | 81.5% | 3,943 | AgentTimeoutError |
+| 37 | `hf-model-inference` | Yes | **PASS** | 155 | 116,841 | 91.8% | 4,723 |  |
+| 38 | `install-windows-3.11` | Excl. | **FAIL** | 893 | 10,703,547 | 98.8% | 45,143 | Excluded by OpenEvals |
+| 39 | `kv-store-grpc` | Yes | **PASS** | 119 | 116,525 | 92.3% | 4,898 |  |
+| 40 | `large-scale-text-editing` | Yes | **PASS** | 160 | 59,720 | 89.1% | 6,326 |  |
+| 41 | `largest-eigenval` | Yes | **PASS** | 498 | 2,886,739 | 99.2% | 65,843 |  |
+| 42 | `llm-inference-batching-scheduler` | Yes | **PASS** | 339 | 841,469 | 95.5% | 31,089 |  |
+| 43 | `log-summary-date-ranges` | Yes | **PASS** | 77 | 76,534 | 84.2% | 2,288 |  |
+| 44 | `mailman` | Yes | **PASS** | 306 | 2,327,878 | 97.5% | 17,316 |  |
+| 45 | `make-doom-for-mips` | Yes | **TIMEOUT (1.0x)** | 980 | 9,159,058 | 98.5% | 93,177 | AgentTimeoutError |
+| 46 | `make-mips-interpreter` | Yes | **PASS** | 820 | 8,993,107 | 98.6% | 64,683 |  |
+| 47 | `mcmc-sampling-stan` | Yes | **PASS** | 1108 | 581,907 | 94.4% | 9,103 |  |
+| 48 | `merge-diff-arc-agi-task` | Yes | **PASS** | 194 | 241,409 | 94.9% | 14,258 |  |
+| 49 | `model-extraction-relu-logits` | Yes | **PASS** | 415 | 1,724,243 | 98.5% | 47,785 |  |
+| 50 | `modernize-scientific-stack` | Yes | **PASS** | 108 | 47,130 | 88.5% | 3,084 |  |
+| 51 | `mteb-leaderboard` | Yes | **PASS** | 428 | 3,309,616 | 97.4% | 14,533 |  |
+| 52 | `mteb-retrieve` | Yes | **PASS** | 299 | 489,341 | 92.7% | 6,353 |  |
+| 53 | `multi-source-data-merger` | Yes | **PASS** | 111 | 38,101 | 89.1% | 4,511 |  |
+| 54 | `nginx-request-logging` | Yes | **PASS** | 108 | 96,676 | 86.9% | 5,112 |  |
+| 55 | `openssl-selfsigned-cert` | Yes | **PASS** | 93 | 54,951 | 88.6% | 4,753 |  |
+| 56 | `overfull-hbox` | Yes | **PASS** | 222 | 790,686 | 94.4% | 15,681 |  |
+| 57 | `password-recovery` | Yes | **PASS** | 150 | 318,102 | 90.2% | 8,848 |  |
+| 58 | `path-tracing-reverse` | Yes | **PASS** | 425 | 1,911,078 | 95.1% | 44,064 |  |
+| 59 | `path-tracing` | Yes | **PASS** | 223 | 839,467 | 92.3% | 18,006 |  |
+| 60 | `polyglot-c-py` | Yes | **PASS** | 187 | 173,097 | 96.8% | 13,780 |  |
+| 61 | `polyglot-rust-c` | Yes | **PASS** | 168 | 123,201 | 97.6% | 13,650 |  |
+| 62 | `portfolio-optimization` | Yes | **PASS** | 247 | 218,002 | 95.1% | 15,766 |  |
+| 63 | `protein-assembly` | Yes | **TIMEOUT (1.0x)** | 1833 | 5,137,276 | 98.6% | 35,193 | AgentTimeoutError |
+| 64 | `prove-plus-comm` | Yes | **PASS** | 105 | 21,887 | 87.0% | 1,586 |  |
+| 65 | `pypi-server` | Yes | **PASS** | 113 | 121,081 | 91.7% | 4,948 |  |
+| 66 | `pytorch-model-cli` | Yes | **PASS** | 226 | 246,275 | 91.9% | 9,721 |  |
+| 67 | `pytorch-model-recovery` | Yes | **PASS** | 696 | 275,199 | 96.2% | 16,113 |  |
+| 68 | `qemu-alpine-ssh` | Yes | **INFRA (EOL apt)** | 63 | 0 | 0.0% | 0 | NonZeroAgentExitCodeError |
+| 69 | `qemu-startup` | Yes | **INFRA (EOL apt)** | 22 | 0 | 0.0% | 0 | NonZeroAgentExitCodeError |
+| 70 | `query-optimize` | Yes | **TIMEOUT (1.0x)** | 1448 | 19,487 | 69.3% | 1,922 | AgentTimeoutError |
+| 71 | `raman-fitting` | Yes | **FAIL** | 413 | 1,575,227 | 97.4% | 46,824 |  |
+| 72 | `regex-chess` | Yes | **PASS** | 2533 | 1,527,528 | 96.4% | 51,560 |  |
+| 73 | `regex-log` | Yes | **PASS** | 156 | 114,396 | 91.7% | 13,064 |  |
+| 74 | `reshard-c4-data` | Yes | **PASS** | 394 | 462,379 | 97.6% | 23,277 |  |
+| 75 | `rstan-to-pystan` | Yes | **PASS** | 402 | 484,109 | 93.5% | 9,339 |  |
+| 76 | `sam-cell-seg` | Yes | **PASS** | 1705 | 2,343,622 | 97.5% | 39,171 |  |
+| 77 | `sanitize-git-repo` | Yes | **PASS** | 155 | 661,309 | 88.1% | 7,082 |  |
+| 78 | `schemelike-metacircular-eval` | Yes | **PASS** | 2073 | 3,261,925 | 98.7% | 94,192 |  |
+| 79 | `sparql-university` | Yes | **PASS** | 160 | 134,826 | 92.0% | 5,904 |  |
+| 80 | `sqlite-db-truncate` | Yes | **PASS** | 118 | 62,458 | 85.6% | 7,718 |  |
+| 81 | `sqlite-with-gcov` | Yes | **PASS** | 154 | 238,754 | 92.8% | 5,387 |  |
+| 82 | `torch-pipeline-parallelism` | Yes | **FAIL** | 709 | 699,032 | 97.6% | 25,048 |  |
+| 83 | `torch-tensor-parallelism` | Yes | **PASS** | 517 | 215,872 | 95.5% | 17,624 |  |
+| 84 | `train-fasttext` | Yes | **TIMEOUT (1.0x)** | 4439 | 331,132 | 95.2% | 9,075 | AgentTimeoutError |
+| 85 | `tune-mjcf` | Yes | **PASS** | 387 | 1,363,911 | 96.9% | 18,477 |  |
+| 86 | `video-processing` | Yes | **PASS** | 710 | 7,978,135 | 98.0% | 57,895 |  |
+| 87 | `vulnerable-secret` | Yes | **PASS** | 93 | 108,333 | 82.4% | 2,594 |  |
+| 88 | `winning-avg-corewars` | Yes | **PASS** | 2480 | 5,694,303 | 99.0% | 85,063 |  |
+| 89 | `write-compressor` | Yes | **PASS** | 379 | 835,609 | 97.3% | 40,442 |  |
+
