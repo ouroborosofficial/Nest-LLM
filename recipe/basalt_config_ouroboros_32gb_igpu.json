@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Ouroboros-Zipf3-v2-25.25GB.basalt",
+      "alias": "ouroboros-nemochonk-95b-zipf3-32gb",
+      "kv": "fp8",
+      "max-context": 262144,
+      "vision": "dynamic",
+      "max-running": 1,
+      "spec": 4,
+      "vram-reserve-mib": 512,
+      "resident-budget-gib": 20
+    }
+  ],
+  "server": {
+    "port": 8080
+  }
+}

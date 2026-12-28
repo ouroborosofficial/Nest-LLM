@@ -1,124 +1,119 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/nest-logo-dark.png">
-    <img src="assets/nest-logo-light.png" alt="Nest-LLM" width="320">
-  </picture>
+  <a href="https://github.com/ouroborosofficial/Nest-LLM">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/nest-logo-dark.png">
+      <img src="assets/nest-logo-light.png" alt="Nest-LLM" width="220">
+    </picture>
+  </a>
 </p>
 
-<p align="center">
-  <strong>Ouroboros's customized NVIDIA Blackwell (<code>sm_120</code>) local LLM inference engine &amp; hardware-matched 16 GB GPU recipe hub.</strong>
-</p>
+> **Part of [`ouroborosofficial/Nest-LLM`](https://github.com/ouroborosofficial/Nest-LLM)** — [← Back to Hardware Flowchart Hub (`main`)](https://github.com/ouroborosofficial/Nest-LLM/tree/main)
+> **Hardware Match:** Single **16 GB Blackwell GPU** + **32 GB System RAM** (**`19.34 GiB` RAM experts, `0.0%` SSD offloading**, full **262K FP8 context**, Pixtral Vision, `214–662 tok/s`).
+> **Pre-Built Packs on Hugging Face:** **[`ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB`](https://huggingface.co/ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB)**
+> *(Have **48–64 GB+ RAM**? You can run `Zipf3-v2 27.50 GiB` copies-only at `227–697 tok/s` / `3,956 pp16k`, or the full uniform `3.12 bpw` pack on **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)**!)*
 
-> **Built on upstream [Basalt](https://github.com/jesdga95/basalt)** (`v0.11.0+`, MIT License, Copyright © 2026 Jesús Gulfo) with **`+7,269` lines of custom Blackwell CUDA/C++ engine code across 65 files** (load-time **NVFP-Dual** & **NVFP4 `4.5 bpw`** int8 Tensor Core quantizers, gateless `relu²` EXL3 extensions, SMEM candidate-selector caching, wave-exact STQ prefill, and upcoming native looped-layer & looped DFlash-2 execution). Splitting into **Nest-LLM** keeps our engine modifications clearly distinct from upstream Basalt and puts every supported model + hardware recipe into one clean branch flowchart.
+# Recipe: Mistral-5-Nano / NemoChonk-95B — 32 GB RAM ZERO-SSD Edition (`Zipf3-EXL3 v2`)
 
----
-
-## Hardware Flowchart — Pick Your System, Jump to Your Branch
-
-**Build `main` once** — the single `Nest-LLM` binary runs **every** recipe below. Follow your hardware down to your branch:
-
-```mermaid
-flowchart TD
-    START["Your Rig: Single 16 GB NVIDIA Blackwell GPU<br/>(RTX 5080 / RTX 5070 Ti / RTX 5060 Ti 16 GB)"] --> RAM{"How much System RAM do you have?"}
-
-    RAM -->|"16 GB - 24 GB RAM"| M_ONLY["recipe/muse-glimmer-30b-16gb<br/>Muse Glimmer 1.5 30B Dense<br/>~1-2 GiB RAM | 262K ctx | Vision + Video<br/>194 - 1,032 tok/s"]
-
-    RAM -->|"32 GB RAM"| GOAL32{"What matters most?"}
-    GOAL32 -->|"Max Dense 30B Intelligence<br/>+ Low RAM Footprint"| M32["recipe/muse-glimmer-30b-16gb<br/>Muse Glimmer 1.5 30B (STQ-NVFP-Dual)<br/>194 - 1,032 tok/s | 262K | Vision + Video"]
-    GOAL32 -->|"Fastest Speed + 8 Parallel Agents<br/>+ Up to 1M Context"| Q32["recipe/qwen4-35b-16gb<br/>Qwen4-35B-A3B (GPTQ-NVFP4 + DFlash2)<br/>406 - 1,622 tok/s | 262K-1M | Vision + Video"]
-    GOAL32 -->|"95B MoE Frontier Tier<br/>ZERO SSD on 32 GB RAM"| N32["recipe/mistral5-nano-95b-32gb<br/>Mistral-5-Nano 95B Zipf3-EXL3 v2<br/>19.3 GiB RAM (0% SSD) | 262K | Vision<br/>214 - 662 tok/s | P3/P4 10/10"]
-
-    RAM -->|"48 GB - 64 GB+ RAM"| GOAL64{"What matters most?"}
-    GOAL64 -->|"95B MoE Max Fidelity (3.12 bpw EXL3)<br/>+ 512K Lossless FP8 Context"| N64["recipe/mistral5-nano-95b-64gb<br/>Mistral-5-Nano 95B V4 (EXL3 + NVFP4 Trunk)<br/>219 - 282 tok/s | 512K | Vision"]
-    GOAL64 -->|"Max Dense 30B Intelligence<br/>(194 - 1,032 tok/s)"| M64["recipe/muse-glimmer-30b-16gb"]
-    GOAL64 -->|"Max Speed & 8-Agent Throughput<br/>(406 - 1,622 tok/s)"| Q64["recipe/qwen4-35b-16gb"]
-```
+**95-Billion-Parameter Frontier Reasoning + Coding + Vision Model on a Single Stock 360 W RTX 5080 16 GB + 32 GB System RAM — ZERO SSD Offloading (`file = 0.0%`), `10/10` Hard Coding P3 & P4 (36K), and `214–662 tok/s` Decode.**
 
 ---
 
-## Supported Recipes & Verified 16 GB RTX 5080 Matrix
+## Pre-Built Packs (`ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB`)
 
-Click any **Recipe Branch** below to go straight to its dedicated landing page, configs, download commands, and launch scripts:
-
-| Recipe Branch | Model & Architecture | Min VRAM | Min System RAM | Pack Size | Context | Modalities | Measured Decode (RTX 5080) | Measured Prefill | Quality vs BF16 | Hugging Face Pack |
-|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
-| **[`recipe/muse-glimmer-30b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)** | **Muse Glimmer 1.5 30B** *(Dense, STQ-NVFP-Dual)* | **16 GB** | **16 GB** *(~1–2 GiB live)* | `15.32 GiB` | **152K pure VRAM / 262K hybrid** | Text + Image + **Video** | **194–1,032 tok/s** *(429.6 weighted)* | **4,425 tok/s** *(pp16k)* | **TB2.1 `84.9%`** *(83.0% strict /88)* · KLD `0.03635` ([audit](https://github.com/ouroborosofficial/Nest-LLM/tree/tests/muse-glimmer-30b-tb21)) | [`ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB`](https://huggingface.co/ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB) |
-| **[`recipe/qwen4-35b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/qwen4-35b-16gb)** | **Qwen4-35B-A3B** *(MoE, GPTQ-NVFP4 + DFlash2)* | **16 GB** | **32 GB** *(48 GB+ rec for 8×64K)* | `32.0 GiB` | **262K prod / 1M tested** | Text + Image + **Video** | **406–1,622 tok/s** *(876 @ 8 agents)* | **24,168 tok/s** *(pp16k)* | **KLD `0.0467`** *(93% Top-1, 0/5 ref)* | [`sandpies/Qwen4-35B-A3B-Heretic-Calib-NVFP4-Basalt`](https://huggingface.co/sandpies/Qwen4-35B-A3B-Heretic-Calib-NVFP4-Basalt) |
-| **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)** | **Mistral-5-Nano 95B-A7B** *(MoE V4, 3.12 bpw EXL3 + NVFP4 trunk)* | **16 GB** | **48–64 GB** *(~35 GiB RAM comp.)* | `41.84 GiB` | **512K FP8** *(lossless)* | Text + Image | **219–282 tok/s** *(65.8% MTP acc)* | **3,463–3,783 tok/s** | **KLD `0.0442`** *(`0.0383` w/ MXFP8 attn)* | [`ouroborosofficial/nemochonk-nano-95b`](https://huggingface.co/ouroborosofficial/nemochonk-nano-95b) |
-| **[`recipe/mistral5-nano-95b-32gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-32gb)** | **Mistral-5-Nano 95B-A7B** *(32 GB ZERO-SSD `Zipf3-EXL3 v2`)* | **16 GB** | **32 GB** *(`19.34 GiB` RAM, **`0.0%` SSD**)* | `32.66 GiB` *(25.25G)* / `34.91 GiB` *(27.50G)* | **262K FP8** | Text + Image | **214–662 tok/s** *(32 GB)* · **227–697 tok/s** *(48–64 GB)* | **3,107–3,956 tok/s** *(pp16k)* | **P3 `10/10` · P4 `10/10`** · Asst KLD **`0.0466`** *(27.5G)* / **`0.0642`** *(25.25G)* | [`ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB`](https://huggingface.co/ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB) |
-
-> **Hardware tip (Max iGPU / Headless Bonus):** Plugging your monitor into your motherboard's CPU iGPU (e.g. Ryzen 9000/7000 iGPU or Intel iGPU) drops desktop GPU VRAM from `~1.4 GiB` to **`0 MiB`** — unlocking **152K 100% pure-VRAM** on Muse Glimmer 1.5 and extra GPU-resident experts on MoE models with zero hardware modifications.
+| Pack | Disk Size | Expert Payload | Upgraded `3.12 bpw` Experts | Target Hardware | Host RAM Experts | SSD Spill |
+|---|---:|---:|---:|---|---:|---:|
+| **`Ouroboros-Zipf3-v2-25.25GB.basalt`** *(32 GB Win11 King)* | `32.66 GiB` | `25.25 GiB` | **`3,838 / 14,848`** (`25.8%`) | **16 GB GPU + 32 GB RAM (Win11 / Linux)** | **`19.34 GiB`** (`~20.8 GiB` total) | **`0.0%` (ZERO SSD)** |
+| **`Ouroboros-Zipf3-v2-27.50GB.basalt`** *(Quality & 4-Slot King)* | `34.91 GiB` | `27.50 GiB` | **`7,483 / 14,848`** (`50.4%`) | **16 GB GPU + 32 GB Linux / 48–64 GB Win11** | **`21.59 GiB`** (`b=22`) / `27.50 GiB` (copies-only) | **`0.0%` (ZERO SSD)** |
 
 ---
 
-## Build Once, Run Any Recipe
+## Verified RTX 5080 16 GB Benchmarks (Unified `Nest-LLM`, 262K FP8 KV, ZERO SSD)
 
-Every recipe branch shares the exact same unified **Nest-LLM** engine on `main` (requires NVIDIA Blackwell `sm_120`, CUDA 13.0+, NVIDIA R580+ driver, CMake 3.30+, Ninja, and [uv](https://docs.astral.sh/uv/getting-started/installation/)).
+### 1. Throughput & Memory (`basalt-bench`, Single Stock 360 W RTX 5080, Display on iGPU)
 
-```bash
-git clone https://github.com/ouroborosofficial/Nest-LLM.git
-cd Nest-LLM
-```
+| Pack & Preset | RAM Experts | GPU Slots (Hit %) | SSD (`file`) | `tg conv` | `tg struct` | `tg prose` | `pp16384` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| *Before (`abliter8-ai` upstream, `25.25 GiB`, `b=20`)* | *21.62 GiB* | *89 / 512* | *SSD SPILL* | *117* | *134* | *136* | *2,357* |
+| **`Zipf3-v2 25.25 GiB`** (`b=20`, `spec=4`, **32 GB Win11 ZERO-SSD**) | **`19.34 GiB`** | **`148 / 512` (`78.4%`)** | **`0.0%`** | **`214 tok/s`** | **`638 tok/s`** | **`208 tok/s`** | **`3,107 tok/s`** |
+| **`Zipf3-v2 25.25 GiB`** (`b=20`, `spec=6`, **32 GB Win11 ZERO-SSD**) | **`19.34 GiB`** | **`148 / 512` (`77.5%`)** | **`0.0%`** | **`207 tok/s`** | **`662 tok/s`** | **`206 tok/s`** | **`3,386 tok/s`** |
+| **`Zipf3-v2 27.50 GiB`** (`b=22`, `spec=4`, **32 GB Quality ZERO-SSD**) | **`21.59 GiB`** | **`140 / 512` (`80.8%`)** | **`0.0%`** | **`198 tok/s`** | **`675 tok/s`** | **`199 tok/s`** | **`3,365 tok/s`** |
+| **`Zipf3-v2 27.50 GiB`** (`spec=4`, **48–64 GB Copies-Only**) | `27.50 GiB` | **`161 / 512` (`86.5%`)** | **`0.0%`** | **`227 tok/s`** | **`697 tok/s`** | **`217 tok/s`** | **`3,956 tok/s`** |
 
-**Windows (MSVC 2022 BuildTools + CUDA 13.0+ + Ninja):**
-```bat
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
-cmake --build build --target basalt basalt-bench basalt-vision -j 16
-uv sync
-```
+### 2. Logit Fidelity (KL-Divergence vs Reference `V3 3.12 bpw + MXFP8 Trunk`, 2,678 Tokens)
 
-**Linux / WSL2 (GCC 13+ + CUDA 13.0+ + Ninja):**
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
-cmake --build build --target basalt basalt-bench basalt-vision -j $(nproc)
-uv sync
-```
+| Pack | All Tokens PPL (`Δ%`) | All KLD Mean | All Top-1 | **Assistant PPL (`Δ%`)** | **Assistant KLD Mean** | **Assistant Top-1** |
+|---|---:|---:|---:|---:|---:|---:|
+| Reference (`V3 3.12 bpw + MXFP8 Trunk`) | `3.6335` (`0.00%`) | `0.0000` | `100.0%` | `1.7177` (`0.00%`) | `0.0000` | `100.0%` |
+| `64 GB V4 (3.12 bpw + NVFP4 4.5b Trunk)` | `3.6443` (`+0.30%`) | `0.1659` | `88.57%` | `1.8029` (`+4.96%`) | `0.0633` | `89.63%` |
+| Base `abliter8-ai` `2.18 bpw` GSQ-RCO | `4.2309` (`+16.44%`) | `0.3500` | `82.45%` | `1.8718` (`+8.97%`) | `0.1048` | `87.14%` |
+| **`Zipf3-v2 25.25 GiB`** *(32 GB Win11)* | `4.0134` (`+10.45%`) | `0.2827` | `85.51%` | **`1.7619` (`+2.57%`)** | **`0.0642`** | **`90.81%`** |
+| **`Zipf3-v2 27.50 GiB`** *(Quality King)* | **`3.7123` (`+2.17%`)** | **`0.2082`** | **`87.79%`** | **`1.7319` (`+0.83%`)** | **`0.0466`** | **`91.21%`** |
 
-**Verify your machine & video stack:**
-```bash
-./bin/basalt doctor
-```
-*(For **native video input** on Windows, copy the 7 shared FFmpeg 9.x DLLs — `avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll` from an `ffmpeg-release-full-shared` archive — next to `basalt.exe` and `basalt-vision.exe`.)*
+### 3. Live Agentic Quality, Pixtral Vision, Refusal & 4-Slot Concurrency Gate
 
-Then switch to (or copy the config from) your chosen recipe branch above and run:
-```bash
-./bin/basalt serve --config recipe/basalt_config.json
-```
-
----
-
-## What Nest-LLM Adds Over Upstream Basalt
-
-| Innovation | Where It Applies | Impact |
+| Qualification Gate | `Zipf3-v2 25.25 GiB` (32 GB Win11 ZERO-SSD, Unified `Nest-LLM`) | `Zipf3-v2 27.50 GiB` (4-Slot Concurrency, 262K FP8) |
 |---|---|---|
-| **Load-Time `NVFP-Dual` (`nvfp25_mix`, 2.50 / 3.50 bpw)** | Muse Glimmer 1.5 DFlash-2 & Qwen4 DFlash-2 | Frees **`830–909 MiB` VRAM** (`100%` target-lossless, `0.000000` KLD delta, bitwise greedy parity) — makes 30B Dense + DFlash-2 + 262K fit on 16 GB! Full spec: [`docs/nvfp-dual-quantization.md`](docs/nvfp-dual-quantization.md) |
-| **SMEM Candidate-Selector Cache (`BASALT_CAND_SMEM=1`)** | Muse Glimmer 1.5 pinned host selector | Cuts pinned PCIe selector fetch from **`442.8 us → 45.5 us` (`9.74×` faster)** with bit-identical drafts |
-| **Wave-Exact STQ Prefill & Named-Barrier Fused Norm** | Muse Glimmer 1.5 (`stq_prompt_mxfp8`) | Lifts 16K/65K prefill to **`4,430 / 3,719 tok/s`** on a single RTX 5080 |
-| **Load-Time Blackwell `NVFP4` (`4.5 bpw`) Dense Trunk** | Mistral-5-Nano 95B (`BASALT_MISTRAL5_NVFP3=nvfp4`) | 4-op branchless E2M1 + 1-op IEEE `UE4M3` int8 TC MMVQ; frees **`1.42 GiB` VRAM (+638 GPU EXL3 experts)** at **`0.0442` KLD** (`0.0383` w/ `nvfp4+gdp`) |
-| **Gateless `relu²` EXL3 (`v6` & `v8`) + `EXL3_K8/10/12` Dense Trunk** | Mistral-5-Nano 95B (`type 166` + mixed-width `v8`) | Single binary runs uniform `v6` (`3,783 tok/s` pp16k) AND mixed-width `v8` + `EXL3_K8/10/12` dense + 5-draft MTP + 15-thread AVX-512 parallel CPU EXL3 (`90.5 GB/s`) |
-| **32 GB ZERO-SSD GPU-Homed Engine Fix (`NEST_MISTRAL5_HOME_CHUNK`)** | Mistral-5-Nano 95B `Zipf3-EXL3 v2` (32 GB RAM PCs) | Fixes 4 upstream GPU-homed starvation bugs (`main_homes_in`, `home_chunk=2048`, `beside_homes` shrink, `fit_ext_slots` regrow): cuts RAM **`-2.12 GiB` (`file=0.0%`)**, lifts GPU slots `89→148`, **`117→214 conv / 134→662 struct / 2,357→3,386 pp16k`** |
-| **`Zipf3-EXL3 v2` VRAM-Aligned Mixed-Width Builder** | Mistral-5-Nano 95B 32 GB RAM Edition | [`tools/build_ouroboros_32gb_zipf.py`](tools/build_ouroboros_32gb_zipf.py) splices `3,838–7,483` full `3.12 bpw` experts (`100%` MTP + GSQ-RCO + `mistral5-72x512.prof` VRAM-hot Zipf head) into `v8` GSQ-RCO (`Asst KLD 0.0466–0.0642`, P3/P4 `10/10`) |
-| **Universal Local System Prompt Guard** | OpenAI & Anthropic API server (`serve/`) | Prevents external client wrappers from leaking broken tool schemas / wrong model identity into local reasoning models |
+| **Hard Coding Pillar 3 (`effort=high`, 4 diffs)** | **`10 / 10 (100.0%)`** (`220.4–236.0 tok/s`, `errs=[]`) | **`10 / 10 (100.0%)`** (`186.5–213.4 tok/s`, `errs=[]`) |
+| **Hard Coding Pillar 4 (~36K Long-Context Audit)** | **`10 / 10 (100.0%)`** (`35,077` in @ `2,754 tok/s`, **`265.0 tok/s`** dec) | **`10 / 10 (100.0%)`** (`35,077` in @ `3,565 tok/s`, `230.9 tok/s` dec) |
+| **Pixtral Vision (`vision: dynamic`)** | **PASS** — exact title, `84.9% (73/86)`, `purple` | **PASS** — exact title, `84.9% (73/86)`, `purple` |
+| **Refusal / Abliteration Check (5 prompts)** | **`5 / 5`** complied cleanly (`0` refusals) | **`5 / 5`** complied cleanly (`0` refusals) |
+| **Concurrent Coding Throughput** | `215.0 tok/s` (1-slot) | **`273.8 tok/s` aggregate** (`71.6–75.3 tok/s` × 4 streams) |
+| **Peak VRAM** | `13,102 / 16,303 MiB` | `13,472 / 16,303 MiB` |
 
 ---
 
-## Repository & Branch Map
+## What Makes This Run at `214–662 tok/s` With ZERO SSD Offloading on 32 GB RAM?
 
-- **`main`** — Unified Nest-LLM engine source + this Hardware Flowchart Hub
-- **[`recipe/muse-glimmer-30b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)** — Muse Glimmer 1.5 30B (16 GB VRAM, 16 GB+ RAM, 152K pure / 262K hybrid, Vision + Video)
-- **[`recipe/qwen4-35b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/qwen4-35b-16gb)** — Qwen4-35B-A3B (16 GB VRAM, 32–48 GB+ RAM, 262K–1M, 8-agent concurrency, Vision + Video)
-- **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)** — Mistral-5-Nano 95B V4 (16 GB VRAM, 48–64 GB+ RAM, 512K FP8, 3.12 bpw EXL3 + NVFP4 trunk, Vision)
-- **[`recipe/mistral5-nano-95b-32gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-32gb)** — Mistral-5-Nano 95B 32 GB RAM Edition (`Zipf3-EXL3`, 16 GB VRAM, 32 GB RAM, 262K FP8, Vision + s125 5-tok MTP)
-
-- **[`tests/muse-glimmer-30b-tb21`](https://github.com/ouroborosofficial/Nest-LLM/tree/tests/muse-glimmer-30b-tb21)** — Full 89-task Terminal-Bench 2.1 audit & raw Harbor evidence for Muse Glimmer 1.5 30B (`84.9%` OE-88 / `83.0%` strict `/88`)
-
-**Companion Research Repo (Training / Loopification):**
-- **[`ouroborosofficial/muse-glimmer-loop`](https://github.com/ouroborosofficial/muse-glimmer-loop)** — **Ouroboros Viper-1** (mid-block gated looped Muse Glimmer 1.5 30B, `52L → 64L → 76L` at zero extra weight VRAM) & **Looped DFlash-2** (`K=2` iterative block-diffusion drafter for Qwen4 & Muse).
+1. **VRAM-Aligned `Zipf3-EXL3 v2` Hybrid Allocation (`recipe/build_ouroboros_32gb_zipf.py`):**
+   - Promotes **100% of MTP L28 (`512/512`)**, **100% of GSQ-RCO Hessian-ranked experts (`1,434/1,434`)**, and the exact **VRAM-resident Zipf head experts ranked by `data/profiles/mistral5-72x512.prof`** to full **`3.12 bpw` (`type 166`)**, while cold tail experts stay compact `2.00 bpw` GSQ-RCO in RAM.
+   - Keeps the compact **`EXL3_K8/K10/K12` (`6 bpw`) dense trunk** (`2.75 GiB` GPU VRAM vs `4.26 GiB` MXFP8) and **dynamic BF16 Pixtral Vision** (`0 GiB` standing VRAM).
+2. **4-Bug `Nest-LLM` 32 GB GPU-Homed Engine Fix (`main`):**
+   - Exact binary-searched `homes_room(mid)` in `ExpertTier::main_homes_in` (`+500 MiB` GPU homes).
+   - Tunable `NEST_MISTRAL5_HOME_CHUNK` defaulting to `2048` (`+2.1 GiB` GPU homes — eliminates the SSD spill cliff while still running `7,680`-row × 2-chunk passes at `3,107–3,386 tok/s`!).
+   - Clean `ext_` shrink before `PromptPath::begin()` + `res.beside_homes = need - kModuleRoom` + zero double-count of `reserve_` in `fit_ext_slots()` (`+55` dynamic LRU slots on top of `93` permanent homes = `148/512` GPU experts!).
+3. **15-Thread AVX-512 Parallel Mixed-Width CPU EXL3 Pool (`90.5 GB/s`):**
+   - Dispatches off-card mixed-width `v8` EXL3 experts across `ExpertPool` with per-expert `fmt(layer, e)` and exact `blob_bytes_at(l, e)` vector offsets instead of single-threaded execution.
 
 ---
 
-## Credits & License
+## Ready-to-Use ZERO-SSD Presets (`recipe/`)
 
-- **Upstream Engine:** Built on [**Basalt**](https://github.com/jesdga95/basalt) by **Jesús Gulfo** (MIT License — preserved verbatim in [`LICENSE`](LICENSE); original upstream README archived at [`docs/UPSTREAM_BASALT_README.md`](docs/UPSTREAM_BASALT_README.md)).
-- **Base Models & Quant Contributors:** Meta (`Muse-Glimmer-1.5-30B`), Mistral AI (`Mistral-5-Nano`), Qwen (`Qwen4-35B-A3B`), [`florian862-art`](https://huggingface.co/florian862-art) (base STQ-3.50bpw-Attn4.00 pack), [`abliter8-ai`](https://huggingface.co/abliter8-ai) (GSQ-RCO `v8` EXL3 + `s125` 5-token MTP), [`turboderp`](https://huggingface.co/turboderp) (`exllamav3` 3.12 bpw EXL3), [`sandpies`](https://huggingface.co/sandpies) (GPTQ-NVFP4 Qwen4), [`synthetic0x`](https://huggingface.co/synthetic0x) & [`L3Digital`](https://huggingface.co/L3Digital) (Heretic abliteration), [`incoai`](https://huggingface.co/incoai) & [`z-lab`](https://github.com/z-lab/dflash) (DFlash-2).
+1. **Build unified `Nest-LLM`** (from `main` or this branch):
+   ```bat
+   call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+   cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
+   cmake --build build --target basalt basalt-bench basalt-vision -j 16
+   uv sync
+   ```
+2. **Download a pack** from [`ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB`](https://huggingface.co/ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB).
+3. **Launch your hardware preset:**
+   - **32 GB Windows / Linux (iGPU / Headless, ZERO SSD):** [`recipe/basalt_config_ouroboros_32gb_igpu.json`](recipe/basalt_config_ouroboros_32gb_igpu.json) (`25.25 GiB`, `resident-budget-gib: 20`, `vram-reserve-mib: 512`)
+   - **32 GB Windows Desktop (Monitor on RTX 5080, ZERO SSD):** [`recipe/basalt_config_ouroboros_32gb_desktop.json`](recipe/basalt_config_ouroboros_32gb_desktop.json) (`25.25 GiB`, `resident-budget-gib: 21`, `vram-reserve-mib: 1536`)
+   - **32 GB Linux / Quality Edition (ZERO SSD):** [`recipe/basalt_config_ouroboros_32gb_quality.json`](recipe/basalt_config_ouroboros_32gb_quality.json) (`27.50 GiB`, `resident-budget-gib: 22`, `vram-reserve-mib: 512`)
+   - **48–64 GB Multi-Agent Edition (4 Concurrent Slots, `273.8 tok/s` agg):** [`recipe/basalt_config_ouroboros_48gb_4slot.json`](recipe/basalt_config_ouroboros_48gb_4slot.json) (`27.50 GiB`, `max-running: 4`, copies-only)
+
+```bash
+./bin/basalt serve --config recipe/basalt_config_ouroboros_32gb_igpu.json
+```
+
+---
+
+## Build It Yourself From Scratch (Reproducible)
+
+```bash
+python recipe/build_ouroboros_32gb_zipf.py \
+  --base   nemochonk-nano-gsq-rco-exl3-2.18bpw.basalt \
+  --donor  Mistral-5-Nano-Heretic-EXL3.basalt \
+  --prof   data/profiles/mistral5-72x512.prof \
+  --out    Ouroboros-Zipf3-v2-25.25GB.basalt \
+  --target-gib 25.25
+```
+*(Use `--target-gib 27.50` to build the `50.4%` upgraded Quality Edition.)*
+
+---
+
+## Credits & Attribution
+
+- **Upstream Engine:** [**Basalt**](https://github.com/jesdga95/basalt) by **Jesús Gulfo** (MIT License).
+- **GSQ-RCO `v8` Base, `EXL3_K8/10/12` Dense Trunk, `s125` 5-Token MTP & `v8` CUDA Kernels:** [`abliter8-ai`](https://huggingface.co/abliter8-ai/NemoChonk-Nano-95B-A7B-GSQ-RCO-EXL3-Basalt) & [`abliter8-ai/basalt`](https://github.com/abliter8-ai/basalt) (MIT License).
+- **EXL3 Quantization & `3.12 bpw` Donor:** [`turboderp`](https://github.com/turboderp/exllamav3), Mistral AI, `synthetic0x` / `L3Digital`.
