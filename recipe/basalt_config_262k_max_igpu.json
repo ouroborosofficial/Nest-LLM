@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Mistral-5-Nano-Heretic-EXL3.basalt",
+      "alias": "nemochonk-95b-exl3",
+      "kv": "fp8",
+      "max-context": 262144,
+      "vision": "dynamic",
+      "max-running": 1,
+      "spec": 4,
+      "vram-reserve-mib": 192
+    }
+  ],
+  "server": { "port": 8080 }
+}
