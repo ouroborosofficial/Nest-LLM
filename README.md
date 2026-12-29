@@ -57,7 +57,13 @@ Measured via `basalt-bench --kld 100 --kld-t 1` against the official 440 GB BF16
 | *Prior STQ-3.0 + GSQ-IQ2 Hybrid (retired)* | *49.4 GiB* | *75.48%* | *0.6061* | *0.1253* | *7.76* | *37.15* (`1.170×`) |
 | *GSQ-RCO `IQ2_XXS` (retired)* | *39.5 GiB* | *72.04%* | *0.8477* | *0.1771* | *10.39* | *38.36* (`1.209×`) |
 
-*(Full non-saturated `GPQA-Diamond` + `AIME 2026` downstream audit report will be committed to `recipe/HY41_STQ225_DEGRADATION_REPORT.md` once the current 40-problem greedy sweep finishes.)*
+### 3. Tier 2: Non-Saturated Frontier Benchmarks (`temp = 0.0`, `max_tokens = 10240`)
+Measured live against Nest-LLM `:8080` (`--ple-io direct --vram-reserve-mib 32`, `0%` SSD expert spill, **`0 / 40` truncated**; raw evidence in [`recipe/HY41_STQ225_DEGRADATION_REPORT.md`](recipe/HY41_STQ225_DEGRADATION_REPORT.md) and [`recipe/HY41_STQ225_DEGRADATION_REPORT.json`](recipe/HY41_STQ225_DEGRADATION_REPORT.json)):
+
+| Suite | Measured (`STQ-2.25`) | 95% Wilson CI | Official 440 GB BF16 | Δ vs BF16 | Truncated | Avg Live Decode |
+|---|---:|---:|---:|---:|---:|---:|
+| **GPQA-Diamond** *(20 PhD STEM)* | **90.00%** (`18/20`) | `[69.9%, 97.2%]` | 92.76% | **-2.76 pp** *(97.0% retained)* | 0/20 | **65.1 tok/s** |
+| **AIME 2026** *(20 Olympiad math)* | **90.00%** (`18/20`) | `[69.9%, 97.2%]` | — | — | 0/20 | **70.6 tok/s** |
 
 ---
 

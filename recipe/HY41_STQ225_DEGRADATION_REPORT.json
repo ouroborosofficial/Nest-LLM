@@ -1,0 +1,487 @@
+{
+  "model_ref": "hy4.1-flash",
+  "quant_label": "Ouroboros Hy4.1-flash 64GB STQ-2.25 (All-41 Hessian LDLQ + Q8_0 Dense + BF16 Head + Gen4 Engram)",
+  "hardware": {
+    "timestamp_utc": "2026-12-29 23:04:41 UTC",
+    "os": "Windows 11 (AMD64)",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 5080",
+        "vram_mib": 16303,
+        "driver": "621.40",
+        "power_limit_w": 360.0
+      }
+    ],
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor (16C/32T)",
+    "ram_total_gib": 61.61,
+    "disks": [
+      {
+        "volumes": {
+          "D:": {
+            "size_gb": 930.59,
+            "fs": "NTFS",
+            "free_gb": 168.18
+          }
+        },
+        "model": "CT1000P1SSD8",
+        "firmware": "P3CR020",
+        "drive_letters": [
+          "D:"
+        ],
+        "bus_type": "NVMe",
+        "size_gb": 931.5,
+        "media_type": "SSD",
+        "disk_number": 1
+      },
+      {
+        "volumes": {
+          "C:": {
+            "size_gb": 1862.05,
+            "fs": "NTFS",
+            "free_gb": 109.49
+          }
+        },
+        "model": "GIGABYTE AG4732TB N",
+        "firmware": "EIFM51.3",
+        "drive_letters": [
+          "C:"
+        ],
+        "bus_type": "NVMe",
+        "size_gb": 1863,
+        "media_type": "SSD",
+        "disk_number": 0
+      }
+    ],
+    "pack_drive": {
+      "path": "D:\\hy41-work\\Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt",
+      "drive": "D:",
+      "file_size_gib": 50.29,
+      "ssd_model": "CT1000P1SSD8",
+      "bus_type": "NVMe",
+      "media_type": "SSD",
+      "disk_size_gb": 931.5
+    },
+    "engram_drive": {
+      "path": "C:\\models\\hy41-engram-e4m3.bin",
+      "drive": "C:",
+      "file_size_gib": 59.01,
+      "ssd_model": "GIGABYTE AG4732TB N",
+      "bus_type": "NVMe",
+      "media_type": "SSD",
+      "disk_size_gb": 1863
+    }
+  },
+  "kld": {
+    "raw_excerpt": "D:\\\\hy41-work\\\\Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt\",\"engine_info\":{\"batch_slots\":\"1\",\"commit\":\"62af63bab6-dirty\",\"context\":\"8192\",\"continuous\":\"1\",\"cpu_l3\":\"0-15;16-31\",\"engine\":\"0.12.0\",\"eos_ids\":\"120025\",\"expert_slots\":\"3526\",\"expert_slots_primary\":\"3526\",\"gpus\":\"0000:01:00.0\",\"kv\":\"fp16\",\"left\":\"1\",\"logit_bias\":\"120832\",\"lookup\":\"3\",\"media_cache\":\"1\",\"media_references\":\"1\",\"mtp_max\":\"0\",\"prefix_min\":\"0\",\"quant\":\"STQ_P1_N40\",\"ram_experts_mib\":\"40221\",\"slot0_solo\":\"1\",\"slot_cache\":\"1\",\"solo_any_slot\":\"1\",\"spec\":\"8\",\"spill_bytes\":\"0\",\"spill_experts\":\"0\",\"spill_total\":\"20992\",\"text_prompt\":\"1\"},\"peer_tier\":\"\",\"engine_args\":\"\",\"lossy\":[],\"summary\":[],\"results\":[],\"kld\":{\"ran\":true,\"error\":\"\",\"chunks\":100,\"rows\":25500,\"t\":1,\"ppl\":36.7959,\"ppl_err\":1.04181,\"base_ppl\":31.7396,\"kld_mean\":0.402972,\"kld_median\":0.069971,\"kld_p99\":5.60279,\"kld_max\":21.5122,\"top1_pct\":80.3961,\"prompt_ms_per_chunk\":1000.71,\"decode_ms_per_chunk\":5778.09,\"engine_args\":\"--model D:\\\\hy41-work\\\\Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt --ple-io direct --vram-reserve-mib 32 --gpu 0 --max-context 8192 --ppl-base D:\\\\hy41-work\\\\kld\\\\hy41flash-bf16-base.kld --ppl-out D:\\\\hy41-work\\\\opt\\\\kld_stq225\\\\rows.tsv\"}}",
+    "top1_pct": 80.3961,
+    "mean_kld": 0.402972,
+    "median_kld": 0.069971,
+    "p99_kld": 5.60279,
+    "kld_max": 21.5122,
+    "ppl": 36.7959,
+    "ppl_err": 1.04181,
+    "base_ppl": 31.7396,
+    "chunks": 100,
+    "rows": 25500
+  },
+  "suites": [
+    {
+      "suite": "gpqa",
+      "label": "GPQA-Diamond",
+      "passed": 18,
+      "total": 20,
+      "score_pct": 90.0,
+      "ci95_lo": 69.9,
+      "ci95_hi": 97.21,
+      "bf16_ref_pct": 92.76,
+      "delta_vs_bf16_pp": -2.76,
+      "truncated": 0,
+      "errors": 0,
+      "avg_tok_s": 65.14,
+      "avg_out_tokens": 3839.7,
+      "elapsed_s": 1184.16,
+      "samples": [
+        {
+          "id": "gpqa_000",
+          "passed": true,
+          "detail": "got=D want=D",
+          "completion_tokens": 676,
+          "elapsed_s": 29.9,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_001",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 1755,
+          "elapsed_s": 26.854,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_002",
+          "passed": true,
+          "detail": "got=D want=D",
+          "completion_tokens": 3871,
+          "elapsed_s": 57.588,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_003",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 5028,
+          "elapsed_s": 75.417,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_004",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 3299,
+          "elapsed_s": 47.514,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_005",
+          "passed": true,
+          "detail": "got=A want=A",
+          "completion_tokens": 2918,
+          "elapsed_s": 45.484,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_006",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 5560,
+          "elapsed_s": 83.912,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_007",
+          "passed": true,
+          "detail": "got=A want=A",
+          "completion_tokens": 7248,
+          "elapsed_s": 98.8,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_008",
+          "passed": true,
+          "detail": "got=D want=D",
+          "completion_tokens": 951,
+          "elapsed_s": 14.85,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_009",
+          "passed": true,
+          "detail": "got=B want=B",
+          "completion_tokens": 7685,
+          "elapsed_s": 107.119,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_010",
+          "passed": false,
+          "detail": "got=D want=B",
+          "completion_tokens": 7685,
+          "elapsed_s": 117.868,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_011",
+          "passed": true,
+          "detail": "got=D want=D",
+          "completion_tokens": 791,
+          "elapsed_s": 12.453,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_012",
+          "passed": true,
+          "detail": "got=B want=B",
+          "completion_tokens": 3917,
+          "elapsed_s": 60.061,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_013",
+          "passed": true,
+          "detail": "got=A want=A",
+          "completion_tokens": 837,
+          "elapsed_s": 12.605,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_014",
+          "passed": true,
+          "detail": "got=A want=A",
+          "completion_tokens": 7685,
+          "elapsed_s": 122.241,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_015",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 5958,
+          "elapsed_s": 93.29,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_016",
+          "passed": true,
+          "detail": "got=B want=B",
+          "completion_tokens": 1255,
+          "elapsed_s": 20.633,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_017",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 697,
+          "elapsed_s": 11.226,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_018",
+          "passed": false,
+          "detail": "got=B want=D",
+          "completion_tokens": 7685,
+          "elapsed_s": 122.005,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "gpqa_019",
+          "passed": true,
+          "detail": "got=C want=C",
+          "completion_tokens": 1293,
+          "elapsed_s": 19.065,
+          "finish_reason": "stop",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "suite": "aime26",
+      "label": "AIME 2026",
+      "passed": 18,
+      "total": 20,
+      "score_pct": 90.0,
+      "ci95_lo": 69.9,
+      "ci95_hi": 97.21,
+      "bf16_ref_pct": null,
+      "delta_vs_bf16_pp": null,
+      "truncated": 0,
+      "errors": 0,
+      "avg_tok_s": 70.56,
+      "avg_out_tokens": 3773.7,
+      "elapsed_s": 1072.47,
+      "samples": [
+        {
+          "id": "aime26_00",
+          "passed": true,
+          "detail": "got=277 want=277",
+          "completion_tokens": 1078,
+          "elapsed_s": 14.405,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_01",
+          "passed": true,
+          "detail": "got=62 want=62",
+          "completion_tokens": 1385,
+          "elapsed_s": 19.621,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_02",
+          "passed": true,
+          "detail": "got=79 want=79",
+          "completion_tokens": 2400,
+          "elapsed_s": 37.744,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_03",
+          "passed": true,
+          "detail": "got=70 want=70",
+          "completion_tokens": 1495,
+          "elapsed_s": 23.577,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_04",
+          "passed": true,
+          "detail": "got=65 want=65",
+          "completion_tokens": 1421,
+          "elapsed_s": 21.516,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_05",
+          "passed": true,
+          "detail": "got=441 want=441",
+          "completion_tokens": 1625,
+          "elapsed_s": 22.829,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_06",
+          "passed": true,
+          "detail": "got=396 want=396",
+          "completion_tokens": 1442,
+          "elapsed_s": 21.231,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_07",
+          "passed": true,
+          "detail": "got=244 want=244",
+          "completion_tokens": 1597,
+          "elapsed_s": 22.425,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_08",
+          "passed": true,
+          "detail": "got=29 want=29",
+          "completion_tokens": 6149,
+          "elapsed_s": 87.036,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_09",
+          "passed": true,
+          "detail": "got=156 want=156",
+          "completion_tokens": 8082,
+          "elapsed_s": 106.103,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_10",
+          "passed": false,
+          "detail": "got=8 want=896",
+          "completion_tokens": 8121,
+          "elapsed_s": 128.206,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_11",
+          "passed": true,
+          "detail": "got=161 want=161",
+          "completion_tokens": 8076,
+          "elapsed_s": 107.65,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_12",
+          "passed": true,
+          "detail": "got=39 want=39",
+          "completion_tokens": 2992,
+          "elapsed_s": 40.269,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_13",
+          "passed": true,
+          "detail": "got=681 want=681",
+          "completion_tokens": 4174,
+          "elapsed_s": 54.328,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_14",
+          "passed": false,
+          "detail": "got=101 want=83",
+          "completion_tokens": 7990,
+          "elapsed_s": 121.226,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_15",
+          "passed": true,
+          "detail": "got=178 want=178",
+          "completion_tokens": 1106,
+          "elapsed_s": 15.548,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_16",
+          "passed": true,
+          "detail": "got=243 want=243",
+          "completion_tokens": 6603,
+          "elapsed_s": 92.78,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_17",
+          "passed": true,
+          "detail": "got=503 want=503",
+          "completion_tokens": 6058,
+          "elapsed_s": 83.294,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_18",
+          "passed": true,
+          "detail": "got=279 want=279",
+          "completion_tokens": 2029,
+          "elapsed_s": 28.517,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "aime26_19",
+          "passed": true,
+          "detail": "got=190 want=190",
+          "completion_tokens": 1651,
+          "elapsed_s": 21.375,
+          "finish_reason": "stop",
+          "error": ""
+        }
+      ]
+    }
+  ],
+  "notes": "Tier 1 exact 25,500-token WikiText-2 BF16 KLD (T=1, FP16 KV) + Tier 2 non-saturated frontier evals (GPQA-Diamond + AIME 2026, limit=20/suite, max_tokens=10240, temp=0.0). RTX 5080 16GB (360W) + Ryzen 9 9950X3D + 64GB DDR5 (39.28 GiB pinned RAM, 3,526 GPU slots, 0% SSD expert spill); weights on Crucial P1 1TB (load-time only); 59.01 GiB E4M3 Engram on GIGABYTE AORUS Gen4 7300 2TB (--ple-io direct)."
+}
