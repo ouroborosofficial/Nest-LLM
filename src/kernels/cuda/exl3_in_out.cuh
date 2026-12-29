@@ -86,6 +86,7 @@ __device__ __forceinline__ void exl3_mid_stage(unsigned bx, unsigned by, unsigne
                                                const int32_t* __restrict__ n_groups, const float* __restrict__ gu,
                                                ActRef ha, size_t vec_off, const uint32_t* __restrict__ grp_vec_off,
                                                int n_embd, int n_ff, long long cap, float swiglu_limit,
+                                               float gate_softcap = 0.f, float up_softcap = 0.f,
                                                const Exl3ExpertDesc* __restrict__ descs = nullptr,
                                                const int32_t* __restrict__ ent_expert_ids = nullptr,
                                                const int32_t* __restrict__ ent_dst = nullptr) {
@@ -94,7 +95,7 @@ __device__ __forceinline__ void exl3_mid_stage(unsigned bx, unsigned by, unsigne
     const int e = by, g = group_of(grp_start, *n_groups, e);
     if (g < 0) return;
     exl3_mid_item(grp_ptr, gu, ha, vec_off, grp_vec_off, n_embd, n_ff, cap, swiglu_limit, descs, ent_expert_ids, ent_dst,
-                  e, g, bx, tx, sm, smax, true);
+                  e, g, bx, tx, sm, smax, true, gate_softcap, up_softcap);
 }
 
 __global__ void __launch_bounds__(kHad) exl3_mid_kernel(const unsigned long long* __restrict__ grp_ptr,
@@ -102,11 +103,12 @@ __global__ void __launch_bounds__(kHad) exl3_mid_kernel(const unsigned long long
                                                         const int32_t* __restrict__ n_groups, const float* __restrict__ gu,
                                                         ActRef ha, size_t vec_off,
                                                         const uint32_t* __restrict__ grp_vec_off, int n_embd, int n_ff,
-                                                        long long cap, float swiglu_limit) {
+                                                        long long cap, float swiglu_limit,
+                                                        float gate_softcap, float up_softcap) {
     __shared__ float sm[kHad];
     __shared__ float smax[4];
     exl3_mid_stage(blockIdx.x, blockIdx.y, threadIdx.x, sm, smax, grp_ptr, grp_start, n_groups, gu, ha,
-                   vec_off, grp_vec_off, n_embd, n_ff, cap, swiglu_limit);
+                   vec_off, grp_vec_off, n_embd, n_ff, cap, swiglu_limit, gate_softcap, up_softcap);
 }
 
 __global__ void __launch_bounds__(kHad) exl3_mid_v8_dev_kernel(const unsigned long long* __restrict__ grp_ptr,
@@ -120,7 +122,7 @@ __global__ void __launch_bounds__(kHad) exl3_mid_v8_dev_kernel(const unsigned lo
     __shared__ float sm[kHad];
     __shared__ float smax[4];
     exl3_mid_stage(blockIdx.x, blockIdx.y, threadIdx.x, sm, smax, grp_ptr, grp_start, n_groups, gu, ha,
-                   0, nullptr, n_embd, n_ff, cap, swiglu_limit, descs, ent_expert_ids, ent_dst);
+                   0, nullptr, n_embd, n_ff, cap, swiglu_limit, 0.f, 0.f, descs, ent_expert_ids, ent_dst);
 }
 
 // h[e] = H (w2.suh * relu2(uv)), split, uv = H (w1 inner) * w1.svh: the gateless expert's squared-ReLU middle,

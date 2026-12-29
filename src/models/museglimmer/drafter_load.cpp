@@ -17,11 +17,6 @@
 
 namespace basalt::models::museglimmer {
 namespace {
-constexpr int kTypeF32 = 0;
-constexpr int kTypeBF16 = 30;
-constexpr int kTypeNvfp4Planes = 45;
-constexpr uint64_t kMiB = 1ull << 20;
-constexpr uint64_t kGiB = 1ull << 30;
 
 inline uint64_t align256(uint64_t x) { return (x + 255ull) & ~255ull; }
 
@@ -137,7 +132,6 @@ uint64_t drafter_card_bytes(const Pack& pack) {
         if (name.starts_with("dflash.")) n += core::cuda_malloc_bytes(t.type == kTypeBF16 && t.shape.size() != 2 ? t.bytes * 2 : t.bytes);
     return n;
 }
-
 float* MuseGlimmerModel::f32_of_bf16(const std::string& name, int64_t n, std::string& err) {
     const TensorRef* t = pack_.find(name);
     if (!t || t->type != kTypeBF16 || t->bytes != (uint64_t) n * 2) {

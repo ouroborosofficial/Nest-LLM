@@ -12,6 +12,7 @@
 #include "basalt/core/progress.hpp"
 #include "basalt/log.hpp"
 #include "basalt/model/adapter.hpp"
+#include "basalt/platform/clock.hpp"
 #include "models/deepseek41/prefill.hpp"
 
 #include "basalt/artifact/dequant.hpp"
@@ -34,7 +35,6 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <thread>
 #include <type_traits>
@@ -126,19 +126,18 @@ public:
                 p = (std::remove_reference_t<decltype(p)>) v;
                 return true;
             };
-            // Alias buffers with strictly disjoint single-stream layer lifetimes (19*C*n -> 11*C*n):
-            // - kv_dev [5*C*n] is live only in Engram (before attention); x2 [4*C*n] and attn/moe [C*n] live strictly after it.
+            // Both HC updates overwrite x. Engram, attention and routed output share scratch in stream order.
+            const size_t scratch = prefillp::engram_scratch_rows(cap_);
             // - attn dies at attention hc_post before moe is written by routed FFN.
             // - cur holds only the first attention input, consumed before the shared FFN writes sh.
             // - normed dies after shared+routed FFN read it, before sum = moe + sh is written (add keeps 3 disjoint pointers).
-            bool ok = buf(cd.x, C * 4 * n) && buf(cd.kv_dev, C * 5 * n) && buf(cd.cur, C * n) && buf(cd.normed, C * n) &&
+            bool ok = buf(cd.x, C * 4 * n) && buf(cd.kv_dev, scratch * n) && buf(cd.cur, C * n) && buf(cd.normed, C * n) &&
                       buf(cd.coef_a, C * kHcCoef) && buf(cd.coef_f[0], C * kHcCoef) && buf(cd.coef_f[1], C * kHcCoef) &&
                       buf(cd.hc_ws, hc_mixes_workspace_floats(cap_)) && buf(cd.rlogits, C * (size_t) g_.n_expert) &&
                       buf(cd.rw, C * 8) && buf(cd.ids, C * 8) &&
                       buf(cd.q8, q8) && buf(cd.rows_all, C * (cols ? cols : 1));
             if (ok) {
-                cd.x2 = cd.kv_dev;
-                cd.attn = cd.kv_dev + C * 4 * n;
+                cd.attn = cd.kv_dev;
                 cd.moe = cd.attn;
                 cd.sh = cd.cur;
                 cd.sum = cd.normed;
@@ -723,8 +722,11 @@ private:
         const int yl = skip_layer();
         const int cut = yl > 0 && cut_ > pos0 ? (int) std::min<int64_t>(cut_ - pos0, T) : 0;
         const int n_run = cut == T ? yl + 1 : g_.n_layers;
+        // Nothing reads what leaves the last layer here (the prompt's last token runs as a decode step): once its
+        // attention has written the cache, the chunk is done. A dump still gets all of it.
+        const int n_ffn = cut == T ? yl : g_.n_layers - (dump_dir_.empty() ? 1 : 0);
         {
-            std::vector<int> layer_tokens((size_t) (cut == T ? yl : g_.n_layers));
+            std::vector<int> layer_tokens((size_t) n_ffn);
             for (size_t il = 0; il < layer_tokens.size(); ++il) layer_tokens[il] = T - (yl > 0 && (int) il >= yl ? cut : 0);
             // the FFNs take their card's layers in its order: card 0's entries are layer 0 up, card 1's the cut up
             const size_t n0 = std::min(layer_tokens.size(), nc_ > 1 ? (size_t) xcut_ : layer_tokens.size());
@@ -803,16 +805,22 @@ private:
                 const DevTensor* gw = m_.tensor(il, "engram_gate.weight");
                 if (!kvw || !gw) return fail("layer " + std::to_string(il) + " has no Engram tensors");
                 const int in = n_cols * 256;
-                if (!(cd.ffn && cd.ffn->dense_rows(kvw->ptr, kvw->type, (int) (5 * n), in, cd.rows_all, T, cd.kv_dev, st)))
-                for (int t0 = 0; t0 < T; t0 += 8) {
-                    const int nc = std::min(8, T - t0);
-                    dense_f32(*kvw, cd.rows_all + (size_t) t0 * in, cd.q8, cd.kv_dev + (size_t) t0 * 5 * n, in,
-                                             (int) (5 * n), nc, st);
+                const int stripe = prefillp::engram_stripe(cap_);
+                for (int t = 0; t < T; t += stripe) {
+                    const int count = std::min(stripe, T - t);
+                    float* input = cd.rows_all + (size_t) t * in;
+                    if (!(cd.ffn && cd.ffn->dense_rows(kvw->ptr, kvw->type, (int) (5 * n), in, input, count, cd.kv_dev, st))) {
+                        for (int t0 = 0; t0 < count; t0 += 8) {
+                            const int nc = std::min(8, count - t0);
+                            dense_f32(*kvw, input + (size_t) t0 * in, cd.q8, cd.kv_dev + (size_t) t0 * 5 * n, in,
+                                      (int) (5 * n), nc, st);
+                        }
+                    }
+                    op_[card]->adapt_chunk(il, At::Engram, input, cd.kv_dev, count, st);
+                    EngramArgs ea;
+                    ea.n_embd = (int) n;
+                    engram_apply(cd.kv_dev, (const float*) gw->ptr, nullptr, count, ea, cd.x + (size_t) t * 4 * n, st);
                 }
-                op_[card]->adapt_chunk(il, At::Engram, cd.rows_all, cd.kv_dev, T, st);
-                EngramArgs ea;
-                ea.n_embd = (int) n;
-                engram_apply(cd.kv_dev, (const float*) gw->ptr, nullptr, T, ea, cd.x, st);
                 DS_CUDA(cudaEventRecord(cd.stage_free, st));   // rows_all is free once this layer's use runs
                 held[card] = false;
                 if (!stage_ahead(il)) return false;
@@ -822,7 +830,7 @@ private:
             const int r0 = yl > 0 && il > yl ? cut : 0;
             const int r1 = yl > 0 && il >= yl ? cut : 0;
             const int Ta = T - r0, Tf = T - r1;
-            if (cd.ffn && !cd.ffn->prime_files(il, Tf, err)) return fail(err);
+            if (cd.ffn && il < n_ffn && !cd.ffn->prime_files(il, Tf, err)) return fail(err);
             if (layer_tap) layer_tap(il, cd.x + (size_t) r0 * 4 * n, Ta, st);
             // attention sublayer
             hc_mixes_prompt(cd.x + (size_t) r0 * 4 * n, wf(il, "hc_attn_fn.weight"), wf(il, "hc_attn_scale.weight"),
@@ -839,26 +847,21 @@ private:
             if (Tf > 0 && !op_[card]->attention_batch(il, pos0 + r1, Tf, tokens + r1, cd.normed + (size_t) r1 * n, cd.attn + (size_t) r1 * n, (int) n, st, err))
                 return fail(err);
             cudaEventRecord(ev_[(size_t) il * 3 + 1], st);
-            if (Tf > 0) {
+            if (Tf > 0 && il < n_ffn) {
                 dump_rows("attn_out", il, pos0 + r1, Tf, cd.attn + (size_t) r1 * n, n, card);
-                hc_post(cd.attn + (size_t) r1 * n, cd.x + (size_t) r1 * 4 * n, cd.coef_a + (size_t) r1 * kHcCoef, kHcCoef, Tf, (int) n, cd.x2 + (size_t) r1 * 4 * n, st);
+                hc_post(cd.attn + (size_t) r1 * n, cd.x + (size_t) r1 * 4 * n, cd.coef_a + (size_t) r1 * kHcCoef, kHcCoef, Tf, (int) n, cd.x + (size_t) r1 * 4 * n, st);
 
                 // FFN sublayer
                 float* coef_f = cd.coef_f[il & 1];   // consecutive layers alternate the card's two mixes
-                hc_mixes_prompt(cd.x2 + (size_t) r1 * 4 * n, wf(il, "hc_ffn_fn.weight"), wf(il, "hc_ffn_scale.weight"),
+                hc_mixes_prompt(cd.x + (size_t) r1 * 4 * n, wf(il, "hc_ffn_fn.weight"), wf(il, "hc_ffn_scale.weight"),
                                 wf(il, "hc_ffn_base.weight"), Tf, hca, cd.hc_ws, coef_f + (size_t) r1 * kHcCoef, st);
-                hc_pre_rms_norm(cd.x2 + (size_t) r1 * 4 * n, cd.coef_a + (size_t) r1 * kHcCoef, kHcCoef, wf(il, "ffn_norm.weight"), Tf, (int) n, g_.rms_eps,
+                hc_pre_rms_norm(cd.x + (size_t) r1 * 4 * n, cd.coef_a + (size_t) r1 * kHcCoef, kHcCoef, wf(il, "ffn_norm.weight"), Tf, (int) n, g_.rms_eps,
                                 nullptr, cd.normed + (size_t) r1 * n, st);
                 // picture rows select experts with the image bias
                 const float* bias = embd ? wf(il, "exp_probs_b_vl.bias") : nullptr;
                 if (!bias) bias = wf(il, "exp_probs_b.bias");
                 const float* nx = cd.normed + (size_t) r1 * n;
-                if (Tf >= 256 && n % 32 == 0) {
-                    kernels::f32_rows_dot(nx, wf(il, "ffn_gate_inp.weight"), cd.rlogits, Tf, g_.n_expert, (int64_t) n, st);
-                    router_select(cd.rlogits, bias, Tf, ra, cd.ids, cd.rw, st);
-                } else {
-                    router(nx, wf(il, "ffn_gate_inp.weight"), bias, Tf, ra, cd.rlogits, cd.ids, cd.rw, st);
-                }
+                route_tokens(m_, il, nx, bias, Tf, ra, cd.rlogits, cd.ids, cd.rw, st, Tf >= 256 && n % 32 == 0);
                 if (cd.ffn) {
                     if (!cd.ffn->prepare_routed(il, Tf, cd.ids, st, nx, err)) return fail(err);
                     if (!cd.ffn->shared(il, Tf, nx, cd.sh, st, err)) return fail(err);
@@ -870,7 +873,7 @@ private:
                 dump_rows("ffn_moe_out", il, pos0 + r1, Tf, cd.moe, n, card);
                 dump_rows("ffn_shexp", il, pos0 + r1, Tf, cd.sh, n, card);
                 add(cd.moe, cd.sh, cd.sum, (int) (Tf * n), st);
-                hc_post(cd.sum, cd.x2 + (size_t) r1 * 4 * n, coef_f + (size_t) r1 * kHcCoef, kHcCoef, Tf, (int) n, cd.x + (size_t) r1 * 4 * n, st);
+                hc_post(cd.sum, cd.x + (size_t) r1 * 4 * n, coef_f + (size_t) r1 * kHcCoef, kHcCoef, Tf, (int) n, cd.x + (size_t) r1 * 4 * n, st);
                 op_[card]->adapt_chunk(il, At::Stream, cd.x + (size_t) r1 * 4 * n, cd.x + (size_t) r1 * 4 * n, Tf, st);
                 dump_rows("l_out", il, pos0 + r1, Tf, cd.x + (size_t) r1 * 4 * n, 4 * n, card);
                 pre_prev = coef_f;

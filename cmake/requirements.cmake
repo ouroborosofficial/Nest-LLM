@@ -17,9 +17,13 @@ function(_basalt_requirement_failed)
   message(FATAL_ERROR "basalt: ${_text}")
 endfunction()
 
-# BASALT_CUDA_MIN: major.minor of release.yml's CUDA_VERSION.
+# BASALT_CUDA_MIN: major.minor of release.yml's CUDA_VERSION (fallback 13.0 when release.yml is absent in Nest-LLM).
 function(_basalt_cuda_min)
   set(_yml "${_basalt_release_yml}")
+  if(NOT EXISTS "${_yml}")
+    set(BASALT_CUDA_MIN "13.0" PARENT_SCOPE)
+    return()
+  endif()
   file(STRINGS "${_yml}" _line REGEX "^  CUDA_VERSION: \"[0-9]+\\.[0-9]+")
   if(NOT _line MATCHES "\"([0-9]+\\.[0-9]+)")
     _basalt_requirement_failed("${_yml} names no CUDA_VERSION: the minimum CUDA version is read from it")

@@ -13,6 +13,11 @@
 
 namespace basalt::models::mistral5 {
 
+/// The numbers of the tensor types a pack stores.
+constexpr int kTypeF32 = 0, kTypeBF16 = 30, kTypeMxfp4 = 39, kTypeMxfp8 = 46;
+/// Bytes of an MXFP8 matrix [rows][K] (K a multiple of 128): per 128 values 4 UE8M0 scales, then 128 E4M3 codes.
+inline uint64_t mx8_bytes(int64_t rows, int64_t K) { return (uint64_t) rows * (uint64_t) (K / 128) * 132; }
+
 /// A sublayer's mixer, by the pattern's letter: M a DeltaProduct, * a sparse attention, - a dense MLP.
 enum class Kind : int { Gdp, Sdsa, Mlp };
 
@@ -85,6 +90,7 @@ struct ExpertLayer {
     bool has_per_expert() const { return !expert_bytes.empty(); }
     int gu_type_of(int e) const { return has_per_expert() ? expert_gu_type[(size_t) e] : gu_type; }
     int d_type_of(int e) const { return has_per_expert() ? expert_d_type[(size_t) e] : d_type; }
+    uint64_t offset_of(int e) const { return has_per_expert() ? expert_off[(size_t) e] : (uint64_t) e * blob_bytes; }
     uint64_t blob_size(int e) const { return has_per_expert() ? expert_bytes[(size_t) e] : blob_bytes; }
     uint64_t total_bytes(int n_expert) const {
         if (!has_per_expert()) return (uint64_t) n_expert * blob_bytes;

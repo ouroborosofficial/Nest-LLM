@@ -13,8 +13,6 @@ namespace {
 using core::Json;
 using namespace basalt::model::pack_json;
 
-constexpr int kTypeMxfp4 = 39;
-
 uint64_t expert_blob_bytes_min(int gu, int dt, int n_in, int n_out) {
     if (gu == kTypeMxfp4 && dt == kTypeMxfp4)
         return (uint64_t) n_out * (n_in / 32) * 17 + (uint64_t) n_in * (n_out / 32) * 17;
@@ -24,7 +22,6 @@ uint64_t expert_blob_bytes_min(int gu, int dt, int n_in, int n_out) {
         return 0;
     return exl3_gateless_blob_bytes(gu, dt, n_in, n_out);
 }
-
 }  // namespace
 
 bool parse_pattern(const std::string& pattern, std::vector<Block>& blocks, int& n_moe, std::string& err) {
