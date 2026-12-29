@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt",
+      "alias": "ouroboros-hy4.1-flash-220b-stq225-64gb",
+      "kv": "fp16",
+      "max-context": 16384,
+      "ple-io": "direct",
+      "vision": "dynamic",
+      "max-running": 1,
+      "spec": 8,
+      "vram-reserve-mib": 32
+    }
+  ],
+  "server": {
+    "port": 8080
+  }
+}

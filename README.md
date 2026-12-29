@@ -1,128 +1,114 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/nest-logo-dark.png">
-    <img src="assets/nest-logo-light.png" alt="Nest-LLM" width="320">
-  </picture>
+  <a href="https://github.com/ouroborosofficial/Nest-LLM">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/nest-logo-dark.png">
+      <img src="assets/nest-logo-light.png" alt="Nest-LLM" width="220">
+    </picture>
+  </a>
 </p>
 
-<p align="center">
-  <strong>Ouroboros's customized NVIDIA Blackwell (<code>sm_120</code>) local LLM inference engine &amp; hardware-matched 16 GB GPU recipe hub.</strong>
-</p>
+> **Part of [`ouroborosofficial/Nest-LLM`](https://github.com/ouroborosofficial/Nest-LLM)** — [← Back to Hardware Flowchart Hub (`main`)](https://github.com/ouroborosofficial/Nest-LLM/tree/main)
+> **Hardware Match:** Single **16 GB Blackwell GPU** + **64 GB System RAM** + **Gen4/Gen5 NVMe SSD** (`39.28 GiB` pinned RAM experts, **`0.0%` SSD expert spill**, `3,526` GPU slots, `59.01 GiB` E4M3 Engram on SSD via `--ple-io direct`, SigLIP2 Vision, DFly2.1).
+> **Pre-Built Pack & Engram on Hugging Face:** **[`ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB`](https://huggingface.co/ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB)**
 
-> **Built on upstream [Basalt](https://github.com/jesdga95/basalt)** (`v0.12.0`, MIT License, Copyright © 2026 Jesús Gulfo — including live multi-adapter LoRA & control vectors, Hy4.1-flash, fused Qwen4 drafter/verify, Mistral 5 TC GDP scan & long-prompt IMA fix, Muse Glimmer `-232 MiB` STQ VRAM savings, and `2.4×` faster Windows RAM expert loading) with **Nest-LLM's custom Blackwell CUDA/C++ engine stack** (load-time **NVFP-Dual** & **NVFP4 `4.5 bpw`** int8 Tensor Core quantizers, gateless `relu²` EXL3 `v6/v8` + `EXL3_K8/10/12` dense trunk, SMEM candidate-selector caching, wave-exact STQ prefill, 32 GB ZERO-SSD GPU-homed tiering, and built-in runtime self-awareness). Splitting into **Nest-LLM** keeps our engine modifications clearly distinct from upstream Basalt and puts every supported model + hardware recipe into one clean branch flowchart.
+# Recipe: Hy4.1-Flash 220B-A12B — 64 GB RAM Zero-Spill Edition (`STQ-2.25`)
+
+**Tencent's 220-Billion-Parameter `Hy4.1-flash` (`440 GB` BF16) running on a single stock 360 W RTX 5080 16 GB + 64 GB DDR5 RAM with ZERO SSD expert spill (`file = 0.0%`) — `83.4 tok/s` aggregate (`86.8` warmed), `110.2 tok/s` structured peak, `2,082 tok/s` 16K prefill (`1.8×` faster decode & `2.5×` faster prefill than a `$4,000` NVIDIA DGX Spark GB10), and `80.40%` exact BF16 Top-1 (`0.403` Mean KLD / `0.070` Median KLD over 25,500 tokens).**
 
 ---
 
-## Hardware Flowchart — Pick Your System, Jump to Your Branch
+## Pre-Built Files (`ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB`)
 
-**Build `main` once** — the single `Nest-LLM` binary runs **every** recipe below. Follow your hardware down to your branch:
+| File | Disk Size | Contents & Role |
+|---|---:|---|
+| **`Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt`** | `50.29 GiB` | All 41 routed-expert layers (`39.28 GiB`, Hessian-LDLQ + E2E-QAT `STQ PAIR1 W16`, `2.2500 bpw` avg), **Full BF16 `lm_head`**, **All-`Q8_0` dense trunk**, **SigLIP2 Vision (`0.97 GiB`, dynamic)**, **DFly2.1 drafter (`1.59 GiB`)** |
+| **`hy41-engram-e4m3.bin`** | `59.01 GiB` | Split-drive `F8_E4M3` Engram table (place on a fast Gen4/Gen5 NVMe drive and run with `--ple-io direct` — `0–9 ms` prompt lookup, `0 ms` decode stall) |
 
-```mermaid
-flowchart TD
-    START["Your Rig: Single 16 GB NVIDIA Blackwell GPU<br/>(RTX 5080 / RTX 5070 Ti / RTX 5060 Ti 16 GB)"] --> RAM{"How much System RAM do you have?"}
+---
 
-    RAM -->|"16 GB - 24 GB RAM"| M_ONLY["recipe/muse-glimmer-30b-16gb<br/>Muse Glimmer 1.5 30B Dense<br/>~1-2 GiB RAM | 262K ctx | Vision + Video<br/>194 - 1,032 tok/s"]
+## Verified RTX 5080 16 GB Benchmarks (`Nest-LLM`, `0%` SSD Expert Spill)
 
-    RAM -->|"32 GB RAM"| GOAL32{"What matters most?"}
-    GOAL32 -->|"Max Dense 30B Intelligence<br/>+ Low RAM Footprint"| M32["recipe/muse-glimmer-30b-16gb<br/>Muse Glimmer 1.5 30B (STQ-NVFP-Dual)<br/>194 - 1,032 tok/s | 262K | Vision + Video"]
-    GOAL32 -->|"Fastest Speed + 8 Parallel Agents<br/>+ Up to 1M Context"| Q32["recipe/qwen4-35b-16gb<br/>Qwen4-35B-A3B (GPTQ-NVFP4 + DFlash2)<br/>406 - 1,622 tok/s | 262K-1M | Vision + Video"]
-    GOAL32 -->|"95B MoE Frontier Tier<br/>ZERO SSD on 32 GB RAM"| N32["recipe/mistral5-nano-95b-32gb<br/>Mistral-5-Nano 95B Zipf3-EXL3 v2<br/>19.3 GiB RAM (0% SSD) | 262K | Vision<br/>214 - 662 tok/s | P3/P4 10/10"]
+### Hardware & Storage Specs (Full Disclosure)
+- **GPU:** NVIDIA GeForce RTX 5080 16 GB (360 W stock, display on CPU iGPU)
+- **CPU / RAM:** AMD Ryzen 9 9950X3D (16C/32T, 128 MB 3D V-Cache) · 64 GB DDR5 (`39.28 GiB` RAM experts pinned, `3,526` GPU slots, `66–75%` VRAM cache hit rate, **`0 / 20,992` experts spilled to SSD**)
+- **Split-Drive NVMe Layout:**
+  - `C:` **GIGABYTE AORUS Gen4 7300 2TB NVMe** (DRAM cache) — hosts `hy41-engram-e4m3.bin` (`59.01 GiB`, `--ple-io direct`)
+  - `D:` **Crucial P1 1TB NVMe** — hosts `.basalt` weights (cold load only: `26 s`; **`0` runtime expert reads**)
 
-    RAM -->|"48 GB - 64 GB+ RAM"| GOAL64{"What matters most?"}
-    GOAL64 -->|"220B MoE Flagship (STQ-2.25)<br/>0% SSD Expert Spill + Gen4 Engram"| H64["recipe/hy4.1-flash-220b-64gb<br/>Hy4.1-Flash 220B (All-41 Hessian STQ-2.25)<br/>39.3 GiB RAM (0% spill) | 1M | Vision + DFly2.1<br/>83.4-110.2 tok/s | 2,082 pp16k | 80.4% BF16 Top-1"]
-    GOAL64 -->|"95B MoE Max Fidelity (3.12 bpw EXL3)<br/>+ 512K Lossless FP8 Context"| N64["recipe/mistral5-nano-95b-64gb<br/>Mistral-5-Nano 95B V4 (EXL3 + NVFP4 Trunk)<br/>219 - 282 tok/s | 512K | Vision"]
-    GOAL64 -->|"Max Dense 30B Intelligence<br/>(194 - 1,032 tok/s)"| M64["recipe/muse-glimmer-30b-16gb"]
-    GOAL64 -->|"Max Speed & 8-Agent Throughput<br/>(406 - 1,622 tok/s)"| Q64["recipe/qwen4-35b-16gb"]
+### 1. Throughput vs Community Leaderboard (`basalt-bench`, `dec_tok / dec_ms` exact formula)
+
+| System & Engine | Quant | Decode Agg (`tok/s`) | `conv` / `struct` / `prose` | 16K Prefill (`tok/s`) | SSD Expert Spill |
+|---|---|---:|---|---:|---:|
+| **Nest-LLM · RTX 5080 16 GB + 64 GB RAM** | **Ouroboros `STQ-2.25`** | **83.4** *(**86.8** warmed)* | **53.7 / 104.6 (`110.2` pk) / 54.3 (`57.2` pk)** | **2,081.6** | **0 (0.0%)** |
+| RTX 5090 Laptop 24 GB + 96 GB RAM *(stock Basalt)* | `NVFP4` | 63.0 | — | 1,915.9 | 0 |
+| RTX 5080 16 GB + 64 GB RAM *(stock Basalt v0.11, `reah74`)* | `STQ-2.50` | ~51 | 34.6 / 60.2–64.6 / 33.1–33.6 | 930.3 | 2,050–2,788 (`4.4–6.0 GiB`) |
+| **NVIDIA DGX Spark GB10 128 GB (`$4,000`)** | `NVFP4` | 46.0–47.2 | 31.4 / 58.2 / 27.7 | 835.8 | 0 |
+| RTX 5060 Ti 16 GB + 192 GB RAM *(stock Basalt)* | `NVFP4` | 28.5 | — | 57.1 | 0 |
+
+### 2. Transparent Degradation Audit (Exact 25,500-Token BF16 Logit KLD)
+Measured via `basalt-bench --kld 100 --kld-t 1` against the official 440 GB BF16 reference (`hy41flash-bf16-base.kld`, base PPL `31.7396`, FP16 KV):
+
+| Pack | Loaded RAM+VRAM | BF16 Top-1 (25.5k) | Mean KLD | Median KLD | p99 KLD | WikiText-2 PPL |
+|---|---:|---:|---:|---:|---:|---:|
+| BF16 Reference (exact) | 440.0 GiB | 100.00% | 0.0000 | 0.0000 | 0.00 | 31.74 |
+| `41× NVFP4` *(needs 128 GB RAM)* | 86.4 GiB | 85.97% | 0.2273 | 0.0286 | 3.88 | 32.70 |
+| `STQ-Trellis 3.000 bpw` *(needs 96 GB RAM)* | 60.9 GiB | 83.79% | 0.2897 | 0.0385 | 4.63 | 34.28 |
+| **Ouroboros `STQ-2.25` (this recipe, 64 GB RAM)** | **46.8 GiB** | **80.40%** | **0.4030** | **0.0700** | **5.60** | **36.80** (`1.159×`) |
+| *Prior STQ-3.0 + GSQ-IQ2 Hybrid (retired)* | *49.4 GiB* | *75.48%* | *0.6061* | *0.1253* | *7.76* | *37.15* (`1.170×`) |
+| *GSQ-RCO `IQ2_XXS` (retired)* | *39.5 GiB* | *72.04%* | *0.8477* | *0.1771* | *10.39* | *38.36* (`1.209×`) |
+
+*(Full non-saturated `GPQA-Diamond` + `AIME 2026` downstream audit report will be committed to `recipe/HY41_STQ225_DEGRADATION_REPORT.md` once the current 40-problem greedy sweep finishes.)*
+
+---
+
+## What Makes Nest-LLM +65–70% Faster Here
+
+1. **Contiguous Dense + DFly VRAM Arena (`+562 MiB` VRAM):** Eliminates WDDM/CUDA fragmentation across dense/drafter allocations.
+2. **Unlocked STQ `warm_routes_` & Warm-Only VRAM Reclaim:** Unlocks `3,526` VRAM expert slots (`86 / 512` per layer, `66–75%` decode hit rate) with only `0.27 GiB` prompt scratch lending instead of evicting cold/warm pools.
+3. **All-41-Layer Hessian-LDLQ + E2E-QAT `STQ PAIR1 W16` (`39.28 GiB`):** Losslessly ported from Apple-Silicon Sushi (`beamster/Hy4.1-Flash-Sushi-STQ-2.25bpw`) with verified 41/41 router bijection (`min_cos = 0.99999940`, `max_bias = 0.000e+00`) — fits 100% in 64 GB RAM with `0%` SSD expert spill and unlocks Nest-LLM's pure-STQ Blackwell MXFP8/TMA prefill path (`2,082 tok/s`).
+4. **Split-Drive External E4M3 Engram (`NEST_ENGRAM_FILE` + `--ple-io direct`):** Decouples the `59.01 GiB` Engram table onto your fastest Gen4/Gen5 NVMe drive (`0 GiB` RAM locked).
+
+---
+
+## Ready-to-Use Presets (`recipe/`)
+
+1. **Build unified `Nest-LLM`** (from `main` or this branch):
+   ```bat
+   call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+   cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
+   cmake --build build --target basalt basalt-bench basalt-vision -j 16
+   uv sync
+   ```
+2. **Download both files** from [`ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB`](https://huggingface.co/ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB):
+   ```bash
+   hf download ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt --local-dir models
+   hf download ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB hy41-engram-e4m3.bin --local-dir C:/models
+   ```
+3. **Launch your preset** (set `NEST_ENGRAM_FILE` if your Engram is not at `C:\models\hy41-engram-e4m3.bin`):
+   - **64 GB RAM + iGPU Display (Max Speed, `3,526` GPU slots):** [`recipe/basalt_config_hy41_64gb_igpu.json`](recipe/basalt_config_hy41_64gb_igpu.json)
+   - **64 GB RAM + Monitor on RTX 5080 (`vram-reserve-mib: 1024`):** [`recipe/basalt_config_hy41_64gb_desktop.json`](recipe/basalt_config_hy41_64gb_desktop.json)
+   - **64 GB RAM + 128K Context (`INT8` KV + Vision):** [`recipe/basalt_config_hy41_64gb_128k.json`](recipe/basalt_config_hy41_64gb_128k.json)
+
+```powershell
+$env:NEST_ENGRAM_FILE = "C:\models\hy41-engram-e4m3.bin"
+.\bin\basalt.exe serve --config recipe\basalt_config_hy41_64gb_igpu.json
 ```
 
 ---
 
-## Supported Recipes & Verified 16 GB RTX 5080 Matrix
-
-Click any **Recipe Branch** below to go straight to its dedicated landing page, configs, download commands, and launch scripts:
-
-| Recipe Branch | Model & Architecture | Min VRAM | Min System RAM | Pack Size | Context | Modalities | Measured Decode (RTX 5080) | Measured Prefill | Quality vs BF16 | Hugging Face Pack |
-|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
-| **[`recipe/muse-glimmer-30b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)** | **Muse Glimmer 1.5 30B** *(Dense, STQ-NVFP-Dual)* | **16 GB** | **16 GB** *(~1–2 GiB live)* | `15.32 GiB` | **152K+ pure VRAM / 262K hybrid** | Text + Image + **Video** | **198–1,032 tok/s** *(429.6 weighted)* | **4,512–4,538 tok/s** *(pp16k)* | **TB2.1 `84.9%`** *(83.0% strict /88)* · KLD `0.03635` ([audit](https://github.com/ouroborosofficial/Nest-LLM/tree/tests/muse-glimmer-30b-tb21)) | [`ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB`](https://huggingface.co/ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB) |
-| **[`recipe/qwen4-35b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/qwen4-35b-16gb)** | **Qwen4-35B-A3B** *(MoE, GPTQ-NVFP4 + DFlash2)* | **16 GB** | **32 GB** *(48 GB+ rec for 8×64K)* | `32.0 GiB` | **262K prod / 1M tested** | Text + Image + **Video** | **409–1,622 tok/s** *(876 @ 8 agents)* | **15.8K–24.2K tok/s** *(pp16k)* | **KLD `0.0467`** *(93% Top-1, 0/5 ref)* | [`sandpies/Qwen4-35B-A3B-Heretic-Calib-NVFP4-Basalt`](https://huggingface.co/sandpies/Qwen4-35B-A3B-Heretic-Calib-NVFP4-Basalt) |
-| **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)** | **Mistral-5-Nano 95B-A7B** *(MoE V4, 3.12 bpw EXL3 + NVFP4 trunk)* | **16 GB** | **48–64 GB** *(~35 GiB RAM comp.)* | `41.84 GiB` | **512K FP8** *(lossless)* | Text + Image | **215–282 tok/s** *(60–66% MTP acc)* | **3,980 tok/s** *(pp16k)* | **KLD `0.0442`** *(`0.0383` w/ MXFP8 attn)* | [`ouroborosofficial/nemochonk-nano-95b`](https://huggingface.co/ouroborosofficial/nemochonk-nano-95b) |
-| **[`recipe/mistral5-nano-95b-32gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-32gb)** | **Mistral-5-Nano 95B-A7B** *(32 GB ZERO-SSD `Zipf3-EXL3 v2`)* | **16 GB** | **32 GB** *(`19.34 GiB` RAM, **`0.0%` SSD**)* | `32.66 GiB` *(25.25G)* / `34.91 GiB` *(27.50G)* | **262K FP8** | Text + Image | **209–692 tok/s** *(32 GB)* · **206–694 tok/s** *(48–64 GB)* | **3,450–3,990 tok/s** *(pp16k)* | **P3 `10/10` · P4 `10/10`** · Asst KLD **`0.0466`** *(27.5G)* / **`0.0642`** *(25.25G)* | [`ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB`](https://huggingface.co/ouroborosofficial/NemoChonk-95B-Zipf3-EXL3-32GB) |
-| **[`recipe/hy4.1-flash-220b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/hy4.1-flash-220b-64gb)** | **Hy4.1-Flash 220B-A12B** *(MoE, All-41 Hessian `STQ-2.25` + Split-Drive Gen4 Engram)* | **16 GB** | **64 GB** *(`39.28 GiB` RAM, **`0.0%` expert spill**)* | `50.29 GiB` *(+ `59.01 GiB` Engram on Gen4 SSD)* | **Up to 1M** *(16K–128K tested)* | Text + Image | **53.7–110.2 tok/s** *(`83.4` agg / `86.8` warmed — **`1.8×` DGX Spark**)* | **2,082 tok/s** *(pp16k — **`2.5×` DGX Spark**)* | **BF16 KLD `0.403`** *(`0.070` med · **`80.40%` Top-1** / 25.5k)* | [`ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB`](https://huggingface.co/ouroborosofficial/Hy4.1-flash-220B-STQ-2.25-64GB) |
-
-> **Hardware tip (Max iGPU / Headless Bonus):** Plugging your monitor into your motherboard's CPU iGPU (e.g. Ryzen 9000/7000 iGPU or Intel iGPU) drops desktop GPU VRAM from `~1.4 GiB` to **`0 MiB`** — unlocking **152K 100% pure-VRAM** on Muse Glimmer 1.5 and extra GPU-resident experts on MoE models with zero hardware modifications.
-
----
-
-## Build Once, Run Any Recipe
-
-Every recipe branch shares the exact same unified **Nest-LLM** engine on `main` (requires NVIDIA Blackwell `sm_120`, CUDA 13.0+, NVIDIA R580+ driver, CMake 3.30+, Ninja, and [uv](https://docs.astral.sh/uv/getting-started/installation/)).
+## Build It Yourself From Scratch (Reproducible)
 
 ```bash
-git clone https://github.com/ouroborosofficial/Nest-LLM.git
-cd Nest-LLM
+python tools/convert/hy4flash_stq_pack.py \
+  --engram-external C:/models/hy41-engram-e4m3.bin \
+  --out models/Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt
 ```
-
-**Windows (MSVC 2022 BuildTools + CUDA 13.0+ + Ninja):**
-```bat
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
-cmake --build build --target basalt basalt-bench basalt-vision -j 16
-uv sync
-```
-
-**Linux / WSL2 (GCC 13+ + CUDA 13.0+ + Ninja):**
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120
-cmake --build build --target basalt basalt-bench basalt-vision -j $(nproc)
-uv sync
-```
-
-**Verify your machine & video stack:**
-```bash
-./bin/basalt doctor
-```
-*(For **native video input** on Windows, copy the 7 shared FFmpeg 9.x DLLs — `avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll` from an `ffmpeg-release-full-shared` archive — next to `basalt.exe` and `basalt-vision.exe`.)*
-
-Then switch to (or copy the config from) your chosen recipe branch above and run:
-```bash
-./bin/basalt serve --config recipe/basalt_config.json
-```
+*(Streams the 10 GiB BF16-head + Q8_0-dense + SigLIP2 + DFly2.1 trunk from `florian862-art/Hy4.1-flash-STQ-Basalt` and all 41 Hessian-LDLQ STQ-2.25 layers from `beamster/Hy4.1-Flash-Sushi-STQ-2.25bpw` via HTTP Range, verifying 41/41 router bijection + SHA-256 hashes.)*
 
 ---
 
-## What Nest-LLM Adds Over Upstream Basalt
+## Credits & Attribution
 
-| Innovation | Where It Applies | Impact |
-|---|---|---|
-| **Load-Time `NVFP-Dual` (`nvfp25_mix`, 2.50 / 3.50 bpw)** | Muse Glimmer 1.5 DFlash-2 & Qwen4 DFlash-2 | Frees **`830–909 MiB` VRAM** (`100%` target-lossless, `0.000000` KLD delta, bitwise greedy parity) — makes 30B Dense + DFlash-2 + 262K fit on 16 GB! Full spec: [`docs/nvfp-dual-quantization.md`](docs/nvfp-dual-quantization.md) |
-| **SMEM Candidate-Selector Cache (`BASALT_CAND_SMEM=1`)** | Muse Glimmer 1.5 pinned host selector | Cuts pinned PCIe selector fetch from **`442.8 us → 45.5 us` (`9.74×` faster)** with bit-identical drafts |
-| **Wave-Exact STQ Prefill & Named-Barrier Fused Norm** | Muse Glimmer 1.5 (`stq_prompt_mxfp8`) | Lifts 16K/65K prefill to **`4,430 / 3,719 tok/s`** on a single RTX 5080 |
-| **Load-Time Blackwell `NVFP4` (`4.5 bpw`) Dense Trunk** | Mistral-5-Nano 95B (`BASALT_MISTRAL5_NVFP3=nvfp4`) | 4-op branchless E2M1 + 1-op IEEE `UE4M3` int8 TC MMVQ; frees **`1.42 GiB` VRAM (+638 GPU EXL3 experts)** at **`0.0442` KLD** (`0.0383` w/ `nvfp4+gdp`) |
-| **Gateless `relu²` EXL3 (`v6` & `v8`) + `EXL3_K8/10/12` Dense Trunk** | Mistral-5-Nano 95B (`type 166` + mixed-width `v8`) | Single binary runs uniform `v6` (`3,783 tok/s` pp16k) AND mixed-width `v8` + `EXL3_K8/10/12` dense + 5-draft MTP + 15-thread AVX-512 parallel CPU EXL3 (`90.5 GB/s`) |
-| **32 GB ZERO-SSD GPU-Homed Engine Fix (`NEST_MISTRAL5_HOME_CHUNK`)** | Mistral-5-Nano 95B `Zipf3-EXL3 v2` (32 GB RAM PCs) | Fixes 4 upstream GPU-homed starvation bugs (`main_homes_in`, `home_chunk=2048`, `beside_homes` shrink, `fit_ext_slots` regrow): cuts RAM **`-2.12 GiB` (`file=0.0%`)**, lifts GPU slots `89→148`, **`117→214 conv / 134→662 struct / 2,357→3,386 pp16k`** |
-| **`Zipf3-EXL3 v2` VRAM-Aligned Mixed-Width Builder** | Mistral-5-Nano 95B 32 GB RAM Edition | [`tools/build_ouroboros_32gb_zipf.py`](tools/build_ouroboros_32gb_zipf.py) splices `3,838–7,483` full `3.12 bpw` experts (`100%` MTP + GSQ-RCO + `mistral5-72x512.prof` VRAM-hot Zipf head) into `v8` GSQ-RCO (`Asst KLD 0.0466–0.0642`, P3/P4 `10/10`) |
-| **Built-In Runtime Self-Awareness Prompt (`serve/self_aware.py`)** | OpenAI & Anthropic API server (`serve/`) | Automatically gives every locally served model a compact, KV-cache-safe identity & hardware brief (served model/pack, OS, GPU + VRAM, host RAM, context/modalities) plus exact HTTP GPU yield/auto-reload controls (`/v1/unload`, `/v1/load`, `/v1/vram`, Linux `/sleep`/`/wake`). On by default; disable for strict evals with `NEST_SELF_AWARE=0` |
-| **Hy4.1-Flash 220B VRAM Arena, STQ Warm-Route Tiering & Split-Drive Engram** | Hy4.1-Flash 220B (`models/hy4flash`, `tools/convert/hy4flash_stq_pack.py`) | Contiguous Dense+DFly VRAM Arena (`+562 MiB`), unlocked per-expert `warm_routes_` + warm-only VRAM reclaim (**`3,526` GPU slots**, `66–75%` cache hit rate), split-drive `NEST_ENGRAM_FILE` Gen4 NVMe E4M3 Engram (`--ple-io direct`), native `Q1_0` CUDA/AVX-512 kernels, and lossless Sushi `STQ-2.25` router-bijected packer — **`+65–70%` faster decode & `2.24×` faster prefill** than stock Basalt on RTX 5080 16 GB + 64 GB RAM |
-
----
-
-## Repository & Branch Map
-
-- **`main`** — Unified Nest-LLM engine source + this Hardware Flowchart Hub
-- **[`recipe/muse-glimmer-30b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/muse-glimmer-30b-16gb)** — Muse Glimmer 1.5 30B (16 GB VRAM, 16 GB+ RAM, 152K pure / 262K hybrid, Vision + Video)
-- **[`recipe/qwen4-35b-16gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/qwen4-35b-16gb)** — Qwen4-35B-A3B (16 GB VRAM, 32–48 GB+ RAM, 262K–1M, 8-agent concurrency, Vision + Video)
-- **[`recipe/mistral5-nano-95b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-64gb)** — Mistral-5-Nano 95B V4 (16 GB VRAM, 48–64 GB+ RAM, 512K FP8, 3.12 bpw EXL3 + NVFP4 trunk, Vision)
-- **[`recipe/mistral5-nano-95b-32gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/mistral5-nano-95b-32gb)** — Mistral-5-Nano 95B 32 GB RAM Edition (`Zipf3-EXL3`, 16 GB VRAM, 32 GB RAM, 262K FP8, Vision + s125 5-tok MTP)
-- **[`recipe/hy4.1-flash-220b-64gb`](https://github.com/ouroborosofficial/Nest-LLM/tree/recipe/hy4.1-flash-220b-64gb)** — Hy4.1-Flash 220B-A12B (All-41 Hessian `STQ-2.25`, 16 GB VRAM, 64 GB RAM `0%` expert spill, Split-Drive Gen4 NVMe Engram, Vision + DFly2.1)
-
-- **[`tests/muse-glimmer-30b-tb21`](https://github.com/ouroborosofficial/Nest-LLM/tree/tests/muse-glimmer-30b-tb21)** — Full 89-task Terminal-Bench 2.1 audit & raw Harbor evidence for Muse Glimmer 1.5 30B (`84.9%` OE-88 / `83.0%` strict `/88`)
-
-**Companion Research Repo (Training / Loopification):**
-- **[`ouroborosofficial/muse-glimmer-loop`](https://github.com/ouroborosofficial/muse-glimmer-loop)** — **Ouroboros Viper-1** (mid-block gated looped Muse Glimmer 1.5 30B, `52L → 64L → 76L` at zero extra weight VRAM) & **Looped DFlash-2** (`K=2` iterative block-diffusion drafter for Qwen4 & Muse).
-
----
-
-## Credits & License
-
-- **Upstream Engine:** Built on [**Basalt**](https://github.com/jesdga95/basalt) by **Jesús Gulfo** (MIT License — preserved verbatim in [`LICENSE`](LICENSE); original upstream README archived at [`docs/UPSTREAM_BASALT_README.md`](docs/UPSTREAM_BASALT_README.md)).
-- **Base Models & Quant Contributors:** Tencent (`Hy4.1-flash`), Meta (`Muse-Glimmer-1.5-30B`), Mistral AI (`Mistral-5-Nano`), Qwen (`Qwen4-35B-A3B`), [`beamster`](https://huggingface.co/beamster) & [`beamivalice`](https://github.com/beamivalice/sushi) (Sushi `STQ-2.25bpw` Hessian-LDLQ + E2E-QAT Hy4.1 experts & `PAIR1` format), [`florian862-art`](https://huggingface.co/florian862-art) (base STQ packs & Hy4 STQ v8 support), [`abliter8-ai`](https://huggingface.co/abliter8-ai) (GSQ-RCO `v8` EXL3 + `s125` 5-token MTP), [`turboderp`](https://huggingface.co/turboderp) (`exllamav3` 3.12 bpw EXL3), [`sandpies`](https://huggingface.co/sandpies) (GPTQ-NVFP4 Qwen4), [`synthetic0x`](https://huggingface.co/synthetic0x) & [`L3Digital`](https://huggingface.co/L3Digital) (Heretic abliteration), [`incoai`](https://huggingface.co/incoai) & [`z-lab`](https://github.com/z-lab/dflash) (DFlash-2).
+- **Base Model & License:** **Tencent** — [`tencent/Hy4.1-flash`](https://huggingface.co/tencent/Hy4.1-flash) (Tencent Hy License 1.0).
+- **Hessian-LDLQ + E2E-QAT `STQ-2.25` Routed Experts & `PAIR1` Format:** [**`beamster`**](https://huggingface.co/beamster/Hy4.1-Flash-Sushi-STQ-2.25bpw) & [**`beamivalice/sushi`**](https://github.com/beamivalice/sushi) (MIT).
+- **Upstream Engine & Hy4 STQ v8 Architecture:** [**`jesdga95/basalt`**](https://github.com/jesdga95/basalt) (MIT) & [**`florian862-art`**](https://huggingface.co/florian862-art/Hy4.1-flash-STQ-Basalt).
