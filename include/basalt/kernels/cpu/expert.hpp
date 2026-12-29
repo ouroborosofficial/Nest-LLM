@@ -87,6 +87,10 @@ inline constexpr int MAXT = 8;
 /// per row, `nblocks` blocks each) against `nt` activations: out[t][r].
 void q2_0_gguf_rows_multi(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
                           float* const* out, int r0, int r1);
+/// Rows [r0, r1) of a Q1_0 matrix in the GGUF block layout (18 bytes per 128 weights, `row_bytes`
+/// per row, `nblocks` blocks each) against `nt` activations: out[t][r].
+void q1_0_gguf_rows_multi(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                          float* const* out, int r0, int r1);
 /// The same two for CPUs without AVX-512 (src/kernels/cpu/q2_avx2.cpp, compiled for AVX2 only).  The rows take the
 /// AVX-VNNI build where the CPU has it; `_base` and `_vnni` name the two builds for the tests (every output bit is the same).
 void q2_0_gguf_rows_multi_avx2(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
@@ -94,6 +98,12 @@ void q2_0_gguf_rows_multi_avx2(const uint8_t* w, size_t row_bytes, int nblocks, 
 void q2_0_gguf_rows_multi_avx2_base(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
                                     float* const* out, int r0, int r1);
 void q2_0_gguf_rows_multi_avx2_vnni(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                                    float* const* out, int r0, int r1);
+void q1_0_gguf_rows_multi_avx2(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                               float* const* out, int r0, int r1);
+void q1_0_gguf_rows_multi_avx2_base(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                                    float* const* out, int r0, int r1);
+void q1_0_gguf_rows_multi_avx2_vnni(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
                                     float* const* out, int r0, int r1);
 void act_quant_q8_1_avx2(const float* x, int n, ActQ& a);
 

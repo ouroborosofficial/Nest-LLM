@@ -208,6 +208,16 @@ std::string cpu_name() {
     return b0 == std::string::npos ? std::string("unknown") : name.substr(b0, b1 - b0 + 1);
 }
 
+void q1_rows_any(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt, float* const* out,
+                 int r0, int r1) {
+    if constexpr (platform::kArm64) {
+        q1_0_gguf_rows_multi_neon(w, row_bytes, nblocks, a, nt, out, r0, r1);
+        return;
+    }
+    if (cpu_avx512_ok()) q1_0_gguf_rows_multi(w, row_bytes, nblocks, a, nt, out, r0, r1);
+    else q1_0_gguf_rows_multi_avx2(w, row_bytes, nblocks, a, nt, out, r0, r1);
+}
+
 void q2_rows_any(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt, float* const* out,
                  int r0, int r1) {
     if constexpr (platform::kArm64) {

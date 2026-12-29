@@ -102,12 +102,8 @@ bool Session::ensure_tier(std::string& err) {
         shared.tier = std::move(t);
     }
     tier_ = shared.tier;
-    const auto& layers = m_.pack().experts;
     warm_routes_ = !split_ && tier_->pool() && tier_->pool()->groups() > 0 &&
-                   !tier_->all_on_main() && tier_->spill().experts == 0 &&
-                   std::all_of(layers.begin(), layers.end(), [](const ExpertLayer& e) {
-                       return !e.present || (e.gu_type == kTypeNvfp4 && e.d_type == kTypeNvfp4);
-                   });
+                   !tier_->all_on_main() && tier_->spill().experts == 0;
     h_x_ = shared.h_x;
     h_rows_ = shared.h_rows;
     return true;

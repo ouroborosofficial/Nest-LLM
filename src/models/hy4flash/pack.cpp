@@ -226,6 +226,7 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
         r.bytes = (uint64_t) num_or(t.get("bytes"), 0);
         std::string section = "gguf";
         if (const Json* s = t.get("section"); s && s->is_string()) section = s->s;
+        if (section == "external" && name == "per_layer_token_embd.weight") continue;
         const core::ModelFile::Section* sec = p.file.find(section);
         if (!sec) {
             err = path + ": tensor " + name + " names a missing section " + section;
@@ -248,16 +249,26 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
 
     if (const Json* ej = meta.get("engram"); ej && ej->is_object()) {
         EngramInfo& e = p.engram;
+        const char* env_engram = std::getenv("NEST_ENGRAM_FILE");
+        const Json* extj = ej->get("external_file");
         const Json* sj = ej->get("section");
         const core::ModelFile::Section* sec = p.file.find(sj && sj->is_string() ? sj->s : "engram");
         const Json *rj = ej->get("rows"), *rbj = ej->get("row_bytes"), *rvj = ej->get("row_values");
-        if (!sec || num_or(ej->get("type_id"), 0) != 43 || !rj || !rj->is_number() || rj->neg ||
+        std::string ext_path;
+        if (env_engram && env_engram[0] != '\0') ext_path = env_engram;
+        else if (extj && extj->is_string() && !extj->s.empty()) ext_path = extj->s;
+        if ((!sec && ext_path.empty()) || num_or(ej->get("type_id"), 0) != 43 || !rj || !rj->is_number() || rj->neg ||
             !rbj || !rbj->is_number() || rbj->neg || !rvj || !rvj->is_number() || rvj->neg) {
-            err = path + ": meta.engram has no section, missing table geometry, or is not F8_E4M3 rows";
+            err = path + ": meta.engram has no section or external_file, missing table geometry, or is not F8_E4M3 rows";
             return false;
         }
         e.present = true;
-        e.file_offset = sec->offset;
+        if (!ext_path.empty()) {
+            e.file_path = ext_path;
+            e.file_offset = 0;
+        } else {
+            e.file_offset = sec->offset;
+        }
         e.rows = rj->u64();
         const uint64_t rb = rbj->u64(), rv = rvj->u64();
         e.row_bytes = (uint32_t) rb;

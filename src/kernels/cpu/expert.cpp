@@ -322,4 +322,77 @@ void q2_0_gguf_rows_multi(const uint8_t* w, size_t row_bytes, int nblocks, const
     }
 }
 
+// ================================ Q1_0 rows in the GGUF block layout ================================
+//
+// Each Q1_0 block holds 128 1-bit weights (0 -> -d, 1 -> +d) in 18 bytes (fp16 d + 16 bit bytes = two 64-bit masks).
+// `_mm512_maskz_set1_epi8((__mmask64) m, 2)` unpacks 64 weights into {0, 2} in ONE instruction, so (c - 1)*d = {-d, +d}
+// reuses ActQ (`scale` and `hx`) identically to Q2_0 at half the memory traffic.
+namespace {
+template<int NT>
+inline void q1g_row_multi(const uint8_t* row, const ActQ* const* a, int nblocks, float* res) {
+    __m512 acc[NT], corr[NT];
+    for (int t = 0; t < NT; ++t) { acc[t] = _mm512_setzero_ps(); corr[t] = _mm512_setzero_ps(); }
+    const __m512i base = _mm512_setr_epi32(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
+    const __m512i dup4 = _mm512_setr_epi32(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
+    for (int b0 = 0; b0 < nblocks; b0 += 4) {
+        const int nb = nblocks - b0 < 4 ? nblocks - b0 : 4;
+        const __mmask16 m16 = nb >= 4 ? (__mmask16) 0xFFFF : (__mmask16) ((1u << (4 * nb)) - 1u);
+        alignas(16) uint16_t sc[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        for (int i = 0; i < nb; ++i) std::memcpy(&sc[i], row + (size_t) (b0 + i) * 18, 2);
+        const __m512 d4 = _mm512_castps256_ps512(_mm256_cvtph_ps(_mm_load_si128((const __m128i*) sc)));
+        const __m512 dd = _mm512_maskz_mov_ps(m16, _mm512_permutexvar_ps(dup4, d4));
+        __m512 p[NT];
+        for (int t = 0; t < NT; ++t) {
+            p[t] = _mm512_mul_ps(dd, _mm512_maskz_loadu_ps(m16, a[t]->scale + 4 * b0));
+            corr[t] = _mm512_fmadd_ps(dd, _mm512_maskz_loadu_ps(m16, a[t]->hx + 4 * b0), corr[t]);
+        }
+        for (int i = 0; i < nb; ++i) {
+            const int b = b0 + i;
+            uint64_t m0, m1;
+            std::memcpy(&m0, row + (size_t) b * 18 + 2, 8);
+            std::memcpy(&m1, row + (size_t) b * 18 + 10, 8);
+            const __m512i w0 = _mm512_maskz_set1_epi8((__mmask64) m0, 2);
+            const __m512i w1 = _mm512_maskz_set1_epi8((__mmask64) m1, 2);
+            const __m512i idx0 = _mm512_add_epi32(base, _mm512_set1_epi32(4 * i));
+            const __m512i idx1 = _mm512_add_epi32(base, _mm512_set1_epi32(4 * i + 2));
+            for (int t = 0; t < NT; ++t) {
+                const __m512i dot0 = _mm512_dpbusd_epi32(_mm512_setzero_si512(), w0,
+                                                         _mm512_load_si512((const void*) (a[t]->q + b * 128)));
+                acc[t] = _mm512_fmadd_ps(_mm512_permutexvar_ps(idx0, p[t]), _mm512_cvtepi32_ps(dot0), acc[t]);
+                const __m512i dot1 = _mm512_dpbusd_epi32(_mm512_setzero_si512(), w1,
+                                                         _mm512_load_si512((const void*) (a[t]->q + b * 128 + 64)));
+                acc[t] = _mm512_fmadd_ps(_mm512_permutexvar_ps(idx1, p[t]), _mm512_cvtepi32_ps(dot1), acc[t]);
+            }
+        }
+    }
+    for (int t = 0; t < NT; ++t) res[t] = _mm512_reduce_add_ps(acc[t]) - _mm512_reduce_add_ps(corr[t]);
+}
+template<int NT>
+void q1g_rows(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, float* const* out, int r0, int r1) {
+    float res[NT];
+    for (int r = r0; r < r1; ++r) {
+        q1g_row_multi<NT>(w + (size_t) r * row_bytes, a, nblocks, res);
+        for (int t = 0; t < NT; ++t) out[t][r] = res[t];
+    }
+}
+}  // namespace
+
+void q1_0_gguf_rows_multi(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                          float* const* out, int r0, int r1) {
+    for (int t0 = 0; t0 < nt; t0 += 8) {
+        const int k = nt - t0 < 8 ? nt - t0 : 8;
+        switch (k) {
+            case 1: q1g_rows<1>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 2: q1g_rows<2>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 3: q1g_rows<3>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 4: q1g_rows<4>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 5: q1g_rows<5>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 6: q1g_rows<6>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 7: q1g_rows<7>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 8: q1g_rows<8>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            default: break;
+        }
+    }
+}
+
 }  // namespace basalt::kernels::cpu

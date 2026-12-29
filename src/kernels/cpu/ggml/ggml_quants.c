@@ -18,6 +18,33 @@
 
 #define UNUSED GGML_UNUSED
 
+void quantize_row_q1_0_ref(const float * GGML_RESTRICT x, block_q1_0 * GGML_RESTRICT y, int64_t k) {
+    static const int qk = QK1_0;
+
+    assert(k % qk == 0);
+
+    const int nb = k / qk;
+
+    for (int i = 0; i < nb; i++) {
+        float sum_abs = 0.0f;
+        for (int j = 0; j < qk; j++) {
+            sum_abs += fabsf(x[i*qk + j]);
+        }
+        const float d = sum_abs / (float) qk;
+
+        y[i].d = GGML_FP32_TO_FP16(d);
+
+        for (int j = 0; j < qk / 8; ++j) {
+            y[i].qs[j] = 0;
+        }
+        for (int j = 0; j < qk; ++j) {
+            if (x[i*qk + j] >= 0.0f) {
+                y[i].qs[j / 8] |= (uint8_t) (1u << (j % 8));
+            }
+        }
+    }
+}
+
 void quantize_row_q2_0_ref(const float * GGML_RESTRICT x, block_q2_0 * GGML_RESTRICT y, int64_t k) {
     static const int qk = QK2_0;
 
@@ -220,6 +247,23 @@ void quantize_row_q8_1_ref(const float * GGML_RESTRICT x, block_q8_1 * GGML_REST
         }
 
         y[i].s = GGML_FP32_TO_FP16(q8_1_finite_c(sum*d));
+    }
+}
+
+void dequantize_row_q1_0(const block_q1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    static const int qk = QK1_0;
+
+    assert(k % qk == 0);
+
+    const int nb = k / qk;
+
+    for (int i = 0; i < nb; i++) {
+        const float d = GGML_FP16_TO_FP32(x[i].d);
+
+        for (int j = 0; j < qk; ++j) {
+            const uint8_t bit = (x[i].qs[j / 8] >> (j % 8)) & 1u;
+            y[i*qk + j] = bit ? d : -d;
+        }
     }
 }
 
@@ -1683,6 +1727,7 @@ ggml_fp16_t ggml_fp32_to_fp16(float x) { return GGML_FP32_TO_FP16(x); }
 static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
 #define TYPE(id, name, blck, block, to, from) \
     [id] = {name, blck, sizeof(block), (ggml_to_float_t) (to), (ggml_from_float_t) (from)}
+    TYPE(GGML_TYPE_Q1_0, "q1_0", QK1_0, block_q1_0, dequantize_row_q1_0, quantize_row_q1_0_ref),
     TYPE(GGML_TYPE_Q2_0, "q2_0", QK2_0, block_q2_0, dequantize_row_q2_0, quantize_row_q2_0_ref),
     TYPE(GGML_TYPE_Q5_0, "q5_0", QK5_0, block_q5_0, dequantize_row_q5_0, quantize_row_q5_0_ref),
     TYPE(GGML_TYPE_Q5_1, "q5_1", QK5_1, block_q5_1, dequantize_row_q5_1, quantize_row_q5_1_ref),

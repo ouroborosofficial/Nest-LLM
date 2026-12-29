@@ -81,6 +81,28 @@ __device__ __forceinline__ int2 mx4_signed_pair(uint32_t word) {
 #define ggml_cuda_dp4a(a, b, c) DP4A((a), (b), (c))
 
 // ---------------------------------------------------------------- the dot products (vecdotq.cuh)
+__device__ __forceinline__ int q1_0_unpack4(uint32_t b4) {
+    const uint32_t m = (b4 * 0x00204081u) & 0x01010101u;
+    return (int) ((m * 0xFEu) ^ 0xFFFFFFFFu);
+}
+
+__device__ __forceinline__ float vec_dot_q1_0_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
+                                                   const int& kbx, const int& iqs) {
+    const block_q1_0* bq1_0 = (const block_q1_0*) vbq + kbx;
+    const float d1 = __half2float(bq1_0->d);
+    const uint32_t bits = (uint32_t) get_int_b2(bq1_0->qs, iqs);
+    const block_q8_1* bq8_1_chunk = bq8_1 + iqs;
+    int sumi = 0;
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const int u = get_int_b4(bq8_1_chunk->qs, j);
+        const int q = q1_0_unpack4((bits >> (4 * j)) & 0xFu);
+        sumi = ggml_cuda_dp4a(u, q, sumi);
+    }
+    const float d8 = __low2float(bq8_1_chunk->ds);
+    return d1 * d8 * sumi;
+}
+
 __device__ __forceinline__ float vec_dot_q2_0_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                    const int& kbx, const int& iqs) {
     const block_q2_0* bq2_0 = (const block_q2_0*) vbq + kbx;

@@ -90,11 +90,13 @@ int cpu_isa_cap();
 bool cpu_neon_ok();
 /// Whether this CPU runs the engine's CPU expert kernels at all: AVX2 on x86-64, the NEON dot product on Arm64.
 inline bool cpu_kernels_ok() { return cpu_avx2_ok() || cpu_neon_ok(); }
-/// Whether a layer of this ggml type runs on the engine's own Q2_0 kernels (AVX2 / AVX-512 / NEON).
-inline bool q2_native_kernels(int type) { return type == 42 && cpu_kernels_ok(); }
+/// Whether a layer of this ggml type runs on the engine's own Q1_0 / Q2_0 kernels (AVX2 / AVX-512 / NEON).
+inline bool q2_native_kernels(int type) { return (type == 41 || type == 42) && cpu_kernels_ok(); }
 /// The CPU's brand string (CPUID 0x80000002..4), for messages; "unknown" when it has none.
 std::string cpu_name();
-/// Q2_0 GGUF rows / activation quantizer on the kernels this CPU has.
+/// Q1_0 / Q2_0 GGUF rows / activation quantizer on the kernels this CPU has.
+void q1_rows_any(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt, float* const* out,
+                 int r0, int r1);
 void q2_rows_any(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt, float* const* out,
                  int r0, int r1);
 void act_quant_any(const float* x, int n, ActQ& a);

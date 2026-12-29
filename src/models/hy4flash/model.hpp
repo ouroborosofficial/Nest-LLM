@@ -39,6 +39,7 @@ struct DevTensor {
     const uint16_t* q8_planes_scales = nullptr;///< slice's fp16 scale plane inside q8_planes_base (null when standalone)
     int q8_planes_row0 = 0;                    ///< row offset inside q8_planes_base
     int q8_planes_total = 0;                   ///< total rows in q8_planes_base (0 when standalone)
+    bool in_arena = false;                     ///< ptr sub-allocated inside Hy4Model::dense_arenas_ (never individually cudaFree'd)
     std::vector<uint64_t> shape;
 };
 
@@ -179,6 +180,7 @@ private:
     Pack pack_;
     model::ModelDesc desc_;
     std::map<std::string, DevTensor> dev_;
+    std::vector<std::pair<int, void*>> dense_arenas_;
     core::LoadPlan* planning_ = nullptr;
     mutable std::array<SharedTier, 2> shared_tier_;
     mutable std::shared_ptr<kernels::cpu::ExpertPool> split_pool_;   // gpu-mode split: one CPU pool both cards' tiers join
@@ -192,6 +194,9 @@ private:
     std::string path_;
     std::vector<uint8_t> embd_;
     uint32_t embd_type_ = 0;
+    std::vector<uint8_t> head_raw_;
+    int head_raw_type_ = 0;
+    std::vector<uint64_t> head_raw_shape_;
     std::string diag_dump_;
     core::RamTable engram_ram_;   // --ple-io ram: the table whole in memory, which the reader below reads
     std::unique_ptr<ngram::PleReader> engram_;

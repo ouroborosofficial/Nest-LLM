@@ -783,10 +783,16 @@ def main():
         ap.error("--stream-shards needs a DeepSeek-V4.1 --checkpoint")
     if not a.gguf:
         ap.error("--gguf is required")
+    from arch.hy4flash import Hy4Flash
+    import hy4flash_gsq as HGSQ
+    if len(a.gguf) == 1 and HGSQ.is_url(a.gguf[0]):
+        if a.mtp_source or a.mtp_dense or a.draft_vocab or a.dspark or a.experts_q5k is not None:
+            ap.error("Hy4.1 GSQ-RCO URL streaming takes --gguf URL, --hf-dir, and optional --engram-gguf / --engram-out / --sections-from / --dfly / --mmproj / --no-vision")
+        HGSQ.build(a, Job, DryWriter, source_paths, export_tokenizer, source_record, die)
+        return
     if not Path(a.gguf[0]).is_file():
         ap.error(f"missing input: {a.gguf[0]}")
     from gguf_reader import GGUFFile
-    from arch.hy4flash import Hy4Flash
     first = GGUFFile(Path(a.gguf[0]))
     src_arch = first.metadata.get("general.architecture")
     if a.nvfp4 or (Hy4Flash.is_hy41(first, a.name) and Hy4Flash.is_bf16(map(GGUFFile, source_paths(a.gguf)))):
@@ -798,8 +804,13 @@ def main():
             ap.error("--mmproj is required unless --no-vision")
         convert_bf16(a)
         return
+    if getattr(a, "engram_gguf", None) or getattr(a, "engram_out", None) or HGSQ.is_gsq_or_quant_hy41(first, source_paths(a.gguf), a.name):
+        if a.mtp_source or a.mtp_dense or a.draft_vocab or a.dspark or a.experts_q5k is not None:
+            ap.error("Hy4.1 GSQ-RCO conversion takes --gguf, --hf-dir, and optional --engram-gguf / --sections-from / --dfly / --mmproj / --no-vision")
+        HGSQ.build(a, Job, DryWriter, source_paths, export_tokenizer, source_record, die)
+        return
     if a.dfly or a.experts_q5k is not None:
-        ap.error("--dfly requires a Hy4.1-flash BF16 GGUF or --nvfp4, --experts-q5k a Hy4.1-flash BF16 GGUF")
+        ap.error("--dfly requires a Hy4.1-flash GGUF or --nvfp4, --experts-q5k a Hy4.1-flash BF16 GGUF")
     if src_arch in ("inkling2_loop", "inkling2"):
         if a.dry_run:
             ap.error("--dry-run is not supported for inkling2 GGUF conversions")

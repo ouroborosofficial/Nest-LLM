@@ -565,16 +565,16 @@ bool ExpertTier::reclaim(std::string& err, bool restore_lent, bool* no_room, boo
         return true;
     }
     // A copies-only tier (homes_.main == 0) has no fixed homes that prompts must fit beside: prompts borrow/lend from
-    // this arena directly, so reclaiming down to modules_ + free_floor_ keeps expert slots alive without starving CUDA
-    // graph capture or kernel module loading when vram-reserve-mib is 0. On v8 tiered caches, once decode has started
-    // (token_ > 0), modules and graphs are already resident, so 128 MiB of scratch headroom above free_floor_ suffices.
-    const bool v8_tier = any_per_expert();
-    const uint64_t mod_room = (v8_tier && token_ > 0) ? std::min<uint64_t>(modules_, 128ull << 20) : modules_;
+    // this arena directly. Once decode has started (token_ > 0), kernel modules, graphs, and converted dense weights
+    // are already resident, so reclaiming down to max(free_floor_, min(modules_, 128 MiB)) keeps expert slots alive
+    // instead of stranding lent slots below modules_ + free_floor_.
+    const bool warm_copies = homes_.main == 0 && token_ > 0;
+    const uint64_t mod_room = warm_copies ? std::min<uint64_t>(modules_, 128ull << 20) : modules_;
     const uint64_t reclaim_room = homes_.main > 0 ? reserve_ : (mod_room > 0 ? std::min(reserve_, mod_room) : reserve_);
     const bool base_partial = !live_.empty() && lent_per_layer_ == 0 && cache_.mapped_bytes() < cache_.full_mapped_bytes();
     const bool ext_partial = ext_partial_lend() && lent_per_layer_ == 0 && ext_.mapped_bytes() < ext_.full_mapped_bytes();
     if (base_partial || ext_partial) {   // a bounded lend: map the unmapped tail(s) again
-        const uint64_t keep = (v8_tier && token_ > 0) ? std::max(free_floor_, reclaim_room) : (reclaim_room + free_floor_);
+        const uint64_t keep = warm_copies ? std::max(free_floor_, reclaim_room) : (reclaim_room + free_floor_);
         if (base_partial) {
             uint64_t free_b = 0, total_b = 0;
             std::string why;
@@ -633,15 +633,35 @@ bool ExpertTier::reclaim(std::string& err, bool restore_lent, bool* no_room, boo
         return true;
     }
     const bool tiered_copies = homes_.main == 0 && any_per_expert();
+    auto fit_reclaim_slots = [&](uint64_t avail, uint64_t room, uint64_t floor, int64_t cap) -> int64_t {
+        if (tiered_copies) return fit_tiered_slots(avail, room, floor, cap);
+        int64_t best = core::policy::reclaim_slots(avail, room, floor, one_each_, cap);
+        if (!s_.layer_weights.empty() && (int) s_.layer_weights.size() == n_layers_) {
+            const uint64_t keep_b = (warm_copies ? std::max(room, floor) : (room + floor)) + (4ull << 20) + ExpertCache::kReadPast;
+            if (avail > keep_b) {
+                const uint64_t budget = avail - keep_b;
+                int64_t lo = best, hi = cap;
+                while (lo < hi) {
+                    const int64_t mid = lo + (hi - lo + 1) / 2;
+                    const std::vector<int64_t> counts = base_counts_for((int) mid, /*allow_weighted=*/true);
+                    uint64_t sum = 0;
+                    for (int l = 0; l < n_layers_; ++l)
+                        sum += (uint64_t) counts[(size_t) l] * ((s_.layers[(size_t) l].blob_bytes + 255) / 256 * 256);
+                    if (sum <= budget) lo = mid;
+                    else hi = mid - 1;
+                }
+                best = lo;
+            }
+        }
+        return best;
+    };
     if (lent_per_layer_ == 0 && per_layer_ > 0 && per_layer_ < planned_per_layer_) {
         uint64_t free_b = 0, total_b = 0;
         std::string why;
         if (core::device_memory(-1, free_b, total_b, why)) {
             const uint64_t scratch_b = (uint64_t) fetch_scratch_banks_ * fetch_scratch_bank_bytes_;
             const uint64_t avail = free_b + (uint64_t) cache_.mapped_bytes() + scratch_b;
-            const int64_t could = tiered_copies
-                ? fit_tiered_slots(avail, reclaim_room, free_floor_, planned_per_layer_)
-                : core::policy::reclaim_slots(avail, reclaim_room, free_floor_, one_each_, planned_per_layer_);
+            const int64_t could = fit_reclaim_slots(avail, reclaim_room, free_floor_, planned_per_layer_);
             if (could > per_layer_) lend_all();
         }
     }
@@ -656,9 +676,7 @@ bool ExpertTier::reclaim(std::string& err, bool restore_lent, bool* no_room, boo
         err = s_.name + ": cannot query the free device memory: " + why;
         return false;
     }
-    const int64_t n = tiered_copies
-        ? fit_tiered_slots(free_b, reclaim_room, free_floor_, want)
-        : core::policy::reclaim_slots(free_b, reclaim_room, free_floor_, one_each_, want);
+    const int64_t n = fit_reclaim_slots(free_b, reclaim_room, free_floor_, want);
     if (n < 1) {
         if (no_room) *no_room = true;
         err = s_.name + ": the VRAM expert tier cannot take back any of its " + std::to_string(want) + " slots per layer (" +

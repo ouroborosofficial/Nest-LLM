@@ -12,10 +12,148 @@ from __future__ import annotations
 import json
 import math
 import struct
+import tempfile
 from pathlib import Path
+
+import numpy as np
 
 PREFIX = "model.dfly_layers."
 SECTION = "dfly"
+GGUF_MAGIC = b"GGUF"
+
+_DFLY_GGUF_LAYER_MAP = {
+    "attn_norm.weight": "input_layernorm.weight",
+    "ffn_norm.weight": "post_attention_layernorm.weight",
+    "ffn_gate.weight": "mlp.gate_proj.weight",
+    "ffn_up.weight": "mlp.up_proj.weight",
+    "ffn_down.weight": "mlp.down_proj.weight",
+    "attn_q_a.weight": "self_attn.q_a_proj.weight",
+    "attn_q_a_norm.weight": "self_attn.q_a_layernorm.weight",
+    "attn_q_b.weight": "self_attn.q_b_proj.weight",
+    "attn_kv_a_mqa.weight": "self_attn.kv_a_proj_with_mqa.weight",
+    "attn_kv_a_norm.weight": "self_attn.kv_a_layernorm.weight",
+    "attn_gate.weight": "self_attn.linear_gate.weight",
+    "attn_output.weight": "self_attn.o_proj.weight",
+    "post_attention_norm.weight": "self_attn.post_proj_norm.weight",
+    "attn_sinks.weight": "self_attn.learnable_sink_param",
+}
+
+_DFLY_GGUF_GLOBAL_MAP = {
+    "output_norm.weight": "final_norm.weight",
+    "dfly_fusion_eh.weight": "mtp_fusion.eh_proj.weight",
+    "dfly_fusion_enorm.weight": "mtp_fusion.enorm.weight",
+    "dfly_fusion_hnorm.weight": "mtp_fusion.hnorm.weight",
+    "dfly_fusion_gate.weight": "mtp_fusion.gate",
+    "dfly_fusion_gate1.weight": "mtp_fusion.gate1",
+    "dfly_fusion_gate2.weight": "mtp_fusion.gate2",
+    "dfly_confidence.weight": "confidence_head.proj.weight",
+    "dfly_confidence.bias": "confidence_head.proj.bias",
+    "dfly_correction_scale.weight": "logit_correction.slot_scale",
+    "dfly_correction_out.weight": "logit_correction.out_proj.weight",
+}
+
+
+def is_gguf(path: Path) -> bool:
+    with path.open("rb") as f:
+        return f.read(4) == GGUF_MAGIC
+
+
+def _f32_to_bf16_bytes(raw: bytes) -> bytes:
+    """IEEE-754 round-to-nearest-even F32 -> BF16."""
+    u = np.frombuffer(raw, dtype="<u4")
+    bias = np.uint32(0x7FFF) + ((u >> np.uint32(16)) & np.uint32(1))
+    return ((u + bias) >> np.uint32(16)).astype("<u2").tobytes()
+
+
+def gguf_to_safetensors(src: Path, dst: Path) -> Path:
+    """Convert a standalone DFly2/DFly2.1 BF16 GGUF (general.architecture=hy_v4_next_dfly) into the exact BF16
+    safetensors layout (model.dfly_layers.*) that dfly_record() and src/models/hy4flash/dfly.cpp expect."""
+    from gguf_reader import GGUFFile
+
+    g = GGUFFile(src)
+    arch = g.metadata.get("general.architecture")
+    if arch != "hy_v4_next_dfly":
+        die(f"{src}: GGUF architecture is {arch!r}, expected 'hy_v4_next_dfly'")
+    logit = bool(g.metadata.get("hy_v4_next_dfly.logit_correction_rank")) or \
+        g.metadata.get("hy_v4_next_dfly.mtp_fusion") == "fuse012"
+    corr_prefix = "logit_correction." if logit else "hidden_correction."
+    corr_map = {
+        "dfly_correction_gate.weight": corr_prefix + "gate_proj.weight",
+        "dfly_correction_up.weight": corr_prefix + "up_proj.weight",
+        "dfly_correction_down.weight": corr_prefix + "down_proj.weight",
+        "dfly_correction_hnorm.weight": corr_prefix + "hidden_norm.weight",
+        "dfly_correction_enorm.weight": corr_prefix + "embed_norm.weight",
+    }
+    by_name = {t.name: t for t in g.tensors}
+    layers = int(g.metadata.get("hy_v4_next_dfly.block_count") or 0)
+    if layers <= 0:
+        die(f"{src}: missing hy_v4_next_dfly.block_count")
+
+    def read_bf16(t) -> bytes:
+        nb = t.expected_bytes()
+        if nb is None:
+            die(f"{src}: {t.name} has unsupported type {t.type_name}")
+        with src.open("rb") as fh:
+            fh.seek(g.data_start + t.offset)
+            raw = fh.read(nb)
+        if len(raw) != nb:
+            die(f"{src}: short read for {t.name}")
+        if t.type_name == "BF16":
+            return raw
+        if t.type_name == "F32":
+            return _f32_to_bf16_bytes(raw)
+        die(f"{src}: {t.name} is {t.type_name}; DFly GGUF must carry BF16/F32 tensors (use dfly-Hy4.1-flash-BF16.gguf)")
+
+    out_tensors: list[tuple[str, list[int], bytes]] = []
+    for i in range(layers):
+        for g_suf, st_suf in _DFLY_GGUF_LAYER_MAP.items():
+            gname = f"blk.{i}.{g_suf}"
+            if gname not in by_name:
+                die(f"{src}: missing {gname}")
+            t = by_name[gname]
+            # GGUF shape is innermost-first [in, out]; safetensors/PyTorch is [out, in]
+            shape = list(reversed([int(d) for d in t.shape]))
+            out_tensors.append((f"{PREFIX}{i}.{st_suf}", shape, read_bf16(t)))
+        # Merge GGUF split attn_k_b [192, 512, H] + attn_v_b [512, 256, H] -> self_attn.kv_b_proj.weight [H*448, 512]
+        tk = by_name.get(f"blk.{i}.attn_k_b.weight")
+        tv = by_name.get(f"blk.{i}.attn_v_b.weight")
+        if tk is None or tv is None:
+            die(f"{src}: layer {i} lacks attn_k_b.weight or attn_v_b.weight")
+        k_dims = [int(d) for d in tk.shape]  # [192, 512, H]
+        v_dims = [int(d) for d in tv.shape]  # [512, 256, H]
+        if len(k_dims) != 3 or len(v_dims) != 3 or k_dims[0] != 192 or k_dims[1] != 512 or \
+                v_dims[0] != 512 or v_dims[1] != 256 or k_dims[2] != v_dims[2]:
+            die(f"{src}: layer {i} unexpected attn_k_b {k_dims} / attn_v_b {v_dims}")
+        heads = k_dims[2]
+        k_arr = np.frombuffer(read_bf16(tk), dtype="<u2").reshape(heads, 512, 192).transpose(0, 2, 1)
+        v_arr = np.frombuffer(read_bf16(tv), dtype="<u2").reshape(heads, 256, 512)
+        kv_b = np.ascontiguousarray(np.concatenate([k_arr, v_arr], axis=1)).reshape(heads * 448, 512)
+        out_tensors.append((f"{PREFIX}{i}.self_attn.kv_b_proj.weight", [heads * 448, 512], kv_b.tobytes()))
+
+    for gname, st_name in {**_DFLY_GGUF_GLOBAL_MAP, **corr_map}.items():
+        if gname not in by_name:
+            if not logit and gname in ("dfly_fusion_gate1.weight", "dfly_fusion_gate2.weight",
+                                       "dfly_correction_scale.weight", "dfly_correction_out.weight"):
+                continue
+            die(f"{src}: missing {gname}")
+        t = by_name[gname]
+        shape = list(reversed([int(d) for d in t.shape]))
+        out_tensors.append((f"{PREFIX}{st_name}", shape, read_bf16(t)))
+
+    header = {}
+    off = 0
+    for name, shape, data in out_tensors:
+        header[name] = {"dtype": "BF16", "shape": shape, "data_offsets": [off, off + len(data)]}
+        off += len(data)
+    head_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    pad = (-len(head_bytes)) % 8
+    head_bytes += b" " * pad
+    with dst.open("wb") as out:
+        out.write(struct.pack("<Q", len(head_bytes)))
+        out.write(head_bytes)
+        for _, _, data in out_tensors:
+            out.write(data)
+    return dst
 
 
 def die(msg: str):
@@ -193,13 +331,18 @@ def add_dfly(a, source_record=None) -> None:
             config = donor
             if source_record is not None:
                 meta.setdefault("sources", []).append({**source_record(path), "path": "dfly/config.json"})
-    meta["dfly2"] = dfly_record(src, config)
-    if source_record is not None:
-        meta.setdefault("sources", []).append(source_record(src))
-    try:
-        append_section(str(pack), SECTION, str(src), json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), a.undo_dir)
-    except (ValueError, FileExistsError) as e:
-        die(str(e))
+    with tempfile.TemporaryDirectory() as tmp:
+        attach_src = src
+        if is_gguf(src):
+            print(f"converting DFly GGUF {src.name} -> safetensors ...", flush=True)
+            attach_src = gguf_to_safetensors(src, Path(tmp) / "dfly.safetensors")
+        meta["dfly2"] = dfly_record(attach_src, config)
+        if source_record is not None:
+            meta.setdefault("sources", []).append(source_record(src))
+        try:
+            append_section(str(pack), SECTION, str(attach_src), json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), a.undo_dir)
+        except (ValueError, FileExistsError) as e:
+            die(str(e))
     m = ModelFile(str(pack))
     if not m.verify(SECTION) or not m.verify("meta"):
         die(f"{pack}: the new sections do not read back as written; --roll-back puts the file back")

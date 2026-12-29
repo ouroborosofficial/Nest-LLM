@@ -65,6 +65,9 @@ typedef half2 ggml_half2;
 // QR = QK / number of values before dequantization
 // QI = number of 32 bit integers before dequantization
 
+#define QI1_0 (QK1_0 / 32)
+#define QR1_0 1
+
 #define QI2_0 (QK2_0 / 32)
 #define QR2_0 1
 
@@ -136,6 +139,13 @@ typedef half2 ggml_half2;
 #else
 #define GGML_EXTENSION
 #endif
+
+#define QK1_0 128
+typedef struct {
+    ggml_half d;              // delta (scale)
+    uint8_t qs[QK1_0 / 8];   // 1 bit per element (0 -> -d, 1 -> +d)
+} block_q1_0;
+static_assert(sizeof(block_q1_0) == sizeof(ggml_half) + QK1_0 / 8, "wrong q1_0 block size/padding");
 
 #define QK2_0 64
 typedef struct {

@@ -18,6 +18,9 @@ namespace basalt::kernels::cpu {
 /// Q2_0 rows [r0, r1) in the GGUF block layout against `nt` activations (q2_0_gguf_rows_multi's contract).
 void q2_0_gguf_rows_multi_neon(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
                                float* const* out, int r0, int r1);
+/// Q1_0 rows [r0, r1) in the GGUF block layout against `nt` activations (q1_0_gguf_rows_multi's contract).
+void q1_0_gguf_rows_multi_neon(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                               float* const* out, int r0, int r1);
 /// act_quant_q8_1's contract: the scalar rule (round half away from zero), bit for bit.
 void act_quant_q8_1_neon(const float* x, int n, ActQ& a);
 

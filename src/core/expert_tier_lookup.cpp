@@ -343,6 +343,7 @@ void ExpertTier::start_cpu(int layer, const float* x, const Lookup& lk, float* r
         return;
     }
     const kernels::cpu::NativeFmt& f = fmt_[(size_t) layer];
+    const bool use_act_q = act_q_ && kernels::cpu::q2_native_kernels(f.gu_type) && f.n_embd <= kernels::cpu::kActMaxWidth;
     int n = 0;
     for (int i = 0; i < lk.k; ++i) {
         if (lk.dev[i] || lk.peer[i] || lk.dropped[i] || lk.reading[i] != reading) continue;
@@ -350,6 +351,7 @@ void ExpertTier::start_cpu(int layer, const float* x, const Lookup& lk, float* r
         cpu_jobs_[n].blob = lk.host[i];
         cpu_jobs_[n].nt = 1;
         cpu_jobs_[n].nact[0] = act_;
+        if (use_act_q) cpu_jobs_[n].act[0] = &act_q_[0];
         cpu_jobs_[n].out[0] = rows + (size_t) i * (size_t) s_.n_embd;
         ++n;
     }
@@ -357,7 +359,8 @@ void ExpertTier::start_cpu(int layer, const float* x, const Lookup& lk, float* r
         cpu_batch_active_ = false;
         return;
     }
-    kernels::cpu::native_quant_act(f, x, act_);
+    if (use_act_q) kernels::cpu::act_quant_any(x, (int) f.n_embd, act_q_[0]);
+    else kernels::cpu::native_quant_act(f, x, act_);
     cpu_batch_active_ = pool_->start_split_multi_native(f, cpu_jobs_, n);
 }
 
@@ -382,6 +385,7 @@ void ExpertTier::start_cpu_rows(int layer, const float* x, const Lookup& lk, con
         return;
     }
     const kernels::cpu::NativeFmt& f = fmt_[(size_t) layer];
+    const bool use_act_q = act_q_ && kernels::cpu::q2_native_kernels(f.gu_type) && f.n_embd <= kernels::cpu::kActMaxWidth;
     const size_t n_embd = (size_t) s_.n_embd;
     bool quantized[kMaxRows] = {};
     int n = 0;
@@ -397,10 +401,12 @@ void ExpertTier::start_cpu_rows(int layer, const float* x, const Lookup& lk, con
             kernels::cpu::ExpertJobMulti& jb = cpu_jobs_[n - 1];
             const int t = tok[j];
             if (!quantized[t]) {
-                kernels::cpu::native_quant_act(f, x + (size_t) t * n_embd, act_ + (size_t) t * act_stride_);
+                if (use_act_q) kernels::cpu::act_quant_any(x + (size_t) t * n_embd, (int) f.n_embd, act_q_[t]);
+                else kernels::cpu::native_quant_act(f, x + (size_t) t * n_embd, act_ + (size_t) t * act_stride_);
                 quantized[t] = true;
             }
             jb.nact[jb.nt] = act_ + (size_t) t * act_stride_;
+            if (use_act_q) jb.act[jb.nt] = &act_q_[t];
             jb.out[jb.nt] = rows + (size_t) row[j] * n_embd;
             ++jb.nt;
         }
@@ -428,18 +434,23 @@ void ExpertTier::cpu_start_grouped(int layer, const float* x, const Lookup& lk, 
         const kernels::cpu::NativeFmt& f = fmt_at_[base + (size_t) lk.experts[i0]];
         const bool fam0 = is_exl3_fam(f.gu_type);
         bool quantized[kMaxRows] = {};
+        bool quantized_q2[kMaxRows] = {};
+        bool any_q2 = false;
         int n = 0;
         for (int i = i0; i < lk.k; ++i) {
             if (done[i] || lk.dev[i] || lk.peer[i] || lk.dropped[i] || lk.reading[i] != reading) continue;
             const kernels::cpu::NativeFmt& fi = fmt_at_[base + (size_t) lk.experts[i]];
             if (fi.gu_act != f.gu_act || is_exl3_fam(fi.gu_type) != fam0) continue;
             done[i] = true;
+            const bool fi_q2 = act_q_ && kernels::cpu::q2_native_kernels(fi.gu_type) && fi.n_embd <= kernels::cpu::kActMaxWidth;
+            if (fi_q2) any_q2 = true;
             if (start == nullptr) {
                 cpu_jobs_[n] = kernels::cpu::ExpertJobMulti{};
                 cpu_jobs_[n].blob = lk.host[i];
                 cpu_jobs_[n].fmt = &fi;
                 cpu_jobs_[n].nt = 1;
                 cpu_jobs_[n].nact[0] = act_;
+                if (fi_q2) cpu_jobs_[n].act[0] = &act_q_[0];
                 cpu_jobs_[n].out[0] = rows + (size_t) i * n_embd;
                 ++n;
                 continue;
@@ -454,7 +465,13 @@ void ExpertTier::cpu_start_grouped(int layer, const float* x, const Lookup& lk, 
                 }
                 kernels::cpu::ExpertJobMulti& jb = cpu_jobs_[n - 1];
                 const int t = tok[j];
-                if (!quantized[t]) {
+                if (fi_q2) {
+                    if (!quantized_q2[t]) {
+                        kernels::cpu::act_quant_any(x + (size_t) t * n_embd, (int) fi.n_embd, act_q_[t]);
+                        quantized_q2[t] = true;
+                    }
+                    jb.act[jb.nt] = &act_q_[t];
+                } else if (!quantized[t]) {
                     kernels::cpu::native_quant_act(f, x + (size_t) t * n_embd, act_ + (size_t) t * act_stride_);
                     quantized[t] = true;
                 }
@@ -463,7 +480,10 @@ void ExpertTier::cpu_start_grouped(int layer, const float* x, const Lookup& lk, 
                 ++jb.nt;
             }
         }
-        if (start == nullptr && n > 0) kernels::cpu::native_quant_act(f, x, act_);
+        if (start == nullptr && n > 0) {
+            if (any_q2) kernels::cpu::act_quant_any(x, (int) f.n_embd, act_q_[0]);
+            kernels::cpu::native_quant_act(f, x, act_);
+        }
         if (n > 0) cpu_batch_active_ = pool_->start_split_multi_native(f, cpu_jobs_, n);
     }
 }

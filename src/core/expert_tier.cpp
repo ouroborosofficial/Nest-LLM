@@ -82,6 +82,7 @@ ExpertTier::~ExpertTier() {
         shared_held_ = false;
     }
     platform::free_aligned(act_);
+    platform::free_aligned(act_q_);
     if (held_ev_) {
         cudaEventSynchronize(held_ev_);
         cudaEventDestroy(held_ev_);
@@ -659,6 +660,7 @@ bool ExpertTier::finish_open(OpenProbe& p, core::policy::Homes homes, int ram_sl
     for (const kernels::cpu::NativeFmt& f : fmt_at_) act_stride_ = std::max(act_stride_, f.act_bytes);
     act_stride_ = (act_stride_ + 63) / 64 * 64;
     act_ = (uint8_t*) platform::alloc_aligned(act_stride_ * kMaxRows, 64);
+    act_q_ = (kernels::cpu::ActQ*) platform::alloc_aligned(sizeof(kernels::cpu::ActQ) * kMaxRows, 64);
     const kernels::cpu::PoolAffinity affinity = s_.pool_affinity_given ? s_.pool_affinity : kernels::cpu::PoolAffinity::All;
     if (s_.shared_pool)
         pool_ = s_.shared_pool;

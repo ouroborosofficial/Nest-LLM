@@ -150,6 +150,7 @@ public:
 
 private:
     std::map<std::string, void*> slots_;
+    void* arena_ = nullptr;
     uint64_t bytes_ = 0;
     int device_ = -1;
 };

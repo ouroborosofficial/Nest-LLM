@@ -45,7 +45,13 @@ __device__ __forceinline__ void scale_min_k4(int j, const uint8_t* q, int& d, in
 // One 32-element group `g` (row-major over the whole slice); `out` points at that group's 32 outputs.
 template <int TYPE, typename T>
 __device__ __forceinline__ void group32(const uint8_t* row_blocks, int gi_in_row, T* out) {
-    if constexpr (TYPE == 42) {                                   // Q2_0: 64 per block of 18 B
+    if constexpr (TYPE == 41) {                                   // Q1_0: 128 per block of 18 B
+        const uint8_t* b = row_blocks + (size_t) (gi_in_row / 4) * 18;
+        const float d = h2f(b);
+        const uint8_t* q = b + 2 + (gi_in_row % 4) * 4;
+#pragma unroll
+        for (int j = 0; j < 32; ++j) put(out, j, ((q[j / 8] >> (j % 8)) & 1u) ? d : -d);
+    } else if constexpr (TYPE == 42) {                            // Q2_0: 64 per block of 18 B
         const uint8_t* b = row_blocks + (size_t) (gi_in_row / 2) * 18;
         const float d = h2f(b);
         const int e0 = (gi_in_row % 2) * 32;
@@ -210,6 +216,7 @@ bool geometry(int type, int& block_elems, int& block_bytes) {
     case 14: block_elems = 256; block_bytes = 210; return true;
     case 23: block_elems = 256; block_bytes = 136; return true;
     case 30: block_elems = 32; block_bytes = 64; return true;
+    case 41: block_elems = 128; block_bytes = 18; return true;
     case 42: block_elems = 64; block_bytes = 18; return true;
     default: return false;
     }
@@ -244,6 +251,7 @@ const bool vec = (reinterpret_cast<uintptr_t>(out) & 15) == 0;
     case 20: DEQUANT_CASE(20);
     case 23: DEQUANT_CASE(23);
     case 30: DEQUANT_CASE(30);
+    case 41: DEQUANT_CASE(41);
     case 42: DEQUANT_CASE(42);
     }
 #undef DEQUANT_CASE

@@ -488,9 +488,19 @@ bool Session::plan_cpu(int tl, int R, const std::vector<int32_t>& by_off, const 
     n_cpu_exp_ += (int64_t) s.jobs.size();
     s.th = std::thread([this, tl, &s, L, tc = now_ms()] {
         const kernels::cpu::NativeFmt& f = tier_->fmt(tl);
-        for (size_t i = 0; i < s.act_tokens.size(); ++i)
-            kernels::cpu::native_quant_act(f, cpu_x_ + (size_t) s.act_tokens[i] * L, cpu_act_ + i * kernels::cpu::kNativeActBytes);
-        tier_->pool()->run_split_multi_native(f, s.jobs.data(), (int) s.jobs.size());
+        if (kernels::cpu::q2_native_kernels(f.gu_type) && f.n_embd <= kernels::cpu::kActMaxWidth) {
+            std::vector<kernels::cpu::ActQ> aq(s.act_tokens.size());
+            for (size_t i = 0; i < s.act_tokens.size(); ++i)
+                kernels::cpu::act_quant_any(cpu_x_ + (size_t) s.act_tokens[i] * L, L, aq[i]);
+            for (auto& jb : s.jobs)
+                for (int i = 0; i < jb.nt; ++i)
+                    jb.act[i] = &aq[(size_t) ((const uint8_t*) jb.nact[i] - cpu_act_) / kernels::cpu::kNativeActBytes];
+            tier_->pool()->run_split_multi_native(f, s.jobs.data(), (int) s.jobs.size());
+        } else {
+            for (size_t i = 0; i < s.act_tokens.size(); ++i)
+                kernels::cpu::native_quant_act(f, cpu_x_ + (size_t) s.act_tokens[i] * L, cpu_act_ + i * kernels::cpu::kNativeActBytes);
+            tier_->pool()->run_split_multi_native(f, s.jobs.data(), (int) s.jobs.size());
+        }
         s.ms = now_ms() - tc;
         t_cpu_run_ms_ += s.ms;
     });

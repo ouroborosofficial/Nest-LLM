@@ -273,6 +273,10 @@ bool block_geometry(uint32_t t, int& elems, int& bytes) {
         elems = 64;
         bytes = 36;
         return true;
+    case 41:   // Q1_0: 128 1-bit weights (+-d) with one fp16 scale
+        elems = 128;
+        bytes = 18;
+        return true;
     case 42:
         elems = 64;
         bytes = 18;

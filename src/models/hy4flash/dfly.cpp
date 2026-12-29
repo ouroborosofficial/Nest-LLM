@@ -31,8 +31,7 @@ namespace bk = basalt::kernels;
 
 DflyWeights::~DflyWeights() {
     const core::OnDevice on(device_);
-    for (auto& [name, p] : slots_)
-        if (p) cudaFree(p);
+    if (arena_) cudaFree(arena_);
     if (head_screen) cudaFree(head_screen);
 }
 
@@ -49,20 +48,27 @@ bool DflyWeights::allocate(const DflyDims& d, std::string& err) {
         return false;
     }
     bytes_ += screen;
-    for (const DflySpec& s : dfly_specs(d)) {
+    const auto specs = dfly_specs(d);
+    auto align256 = [](uint64_t n) { return (n + 255ull) & ~255ull; };
+    uint64_t total = 0;
+    std::vector<std::pair<std::string, uint64_t>> offsets;
+    offsets.reserve(specs.size());
+    for (const DflySpec& s : specs) {
         if ((s.q8 || s.q4) && (s.shape.size() != 2 || s.shape[1] % 32 != 0)) {
             err = "the drafter's " + s.name + " rows are not whole blocks of 32";
             return false;
         }
         const uint64_t b = s.bytes();
-        void* p = nullptr;
-        if (cudaMalloc(&p, b) != cudaSuccess) {
-            err = "out of device memory for the drafter's " + s.name;
-            return false;
-        }
-        slots_[s.name] = p;
+        offsets.emplace_back(s.name, total);
+        total += align256(b);
         bytes_ += b;
     }
+    if (total > 0 && cudaMalloc(&arena_, total) != cudaSuccess) {
+        err = "out of device memory for the drafter arena (" + std::to_string(total >> 20) + " MiB)";
+        return false;
+    }
+    auto* base = static_cast<uint8_t*>(arena_);
+    for (const auto& [name, off] : offsets) slots_[name] = base + off;
     auto bf = [&](const std::string& n) { return (const uint16_t*) slot(n); };
     auto q = [&](const std::string& n) { return (const void*) slot(n); };
     auto f = [&](const std::string& n) { return (const float*) slot(n); };

@@ -26,7 +26,13 @@ def parse_args(description):
     ap.add_argument("--hf-dir", metavar="DIR", help="hy_v4_flash: checkpoint directory (with --dfly --into: BF16 drafter config)")
     ap.add_argument("--verify", metavar="PACK.basalt", help="read PACK back against its source --gguf and report; writes nothing")
     ap.add_argument("--dspark", metavar="FILE|DIR", help="deepseek41: DSpark GGUF or (with --gguf) the matching release directory")
-    ap.add_argument("--dfly", metavar="FILE", help="hy4flash: the DFly2 drafter's safetensors (model.dfly_layers.*), stored whole as dfly")
+    ap.add_argument("--dfly", metavar="FILE", help="hy4flash: the DFly2/DFly2.1 drafter safetensors (model.dfly_layers.*) or standalone dfly-Hy4.1-flash-BF16.gguf, stored as dfly")
+    ap.add_argument("--engram-gguf", metavar="FILE|URL",
+                    help="hy4flash GSQ-RCO GGUF: companion Hy4.1-flash-Engram-BF16.gguf path or HTTP(S) URL streamed straight to E4M3 (auto-detected beside --gguf when omitted)")
+    ap.add_argument("--engram-out", metavar="FILE",
+                    help="hy4flash GSQ-RCO GGUF: write (or reuse existing) 59.01 GiB E4M3 Engram table as a split-drive external file (e.g. on a Gen4 DRAM-cached C: SSD) instead of embedding inside --out")
+    ap.add_argument("--engram-defer", action="store_true",
+                    help="with --engram-out: record external_file pointer without writing/modifying FILE (e.g. while another process streams it)")
     ap.add_argument("--experts-mxfp8", metavar="LAYERS",
                     help="the layers (e.g. 0,5,10-12) whose routed experts are MXFP8, rounded once from BF16: with a gemma4 "
                          "--checkpoint (the others NVFP4), or with --splice PACK, a qwen4exp BF16 --checkpoint DIR and --out "

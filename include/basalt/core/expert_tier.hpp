@@ -786,6 +786,7 @@ private:
     std::vector<kernels::cpu::NativeFmt> fmt_at_;   ///< v8: [layer * n_expert + expert], empty for a uniform model
     std::shared_ptr<kernels::cpu::ExpertPool> pool_;   // the tier's own, or ExpertTierSpec::shared_pool with a layer split
     uint8_t* act_ = nullptr;                ///< the quantized activation the CPU jobs share, kMaxRows rows of act_stride_
+    kernels::cpu::ActQ* act_q_ = nullptr;   ///< planar Q8_1 activations for native Q1_0 / Q2_0 AVX-512/AVX2 gate+up rows
     size_t act_stride_ = 0;                 ///< bytes per token's activation (native_act_stride)
     static constexpr int kMaxJobs = kMaxK + kMaxRows * 8 / kernels::cpu::MAXT;   ///< a window's experts, split in jobs of MAXT rows
     kernels::cpu::ExpertJobMulti cpu_jobs_[kMaxJobs];   ///< the CPU share started and not yet joined

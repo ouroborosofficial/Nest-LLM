@@ -571,7 +571,7 @@ bool Session::warm_experts(int tl, int rows, std::string& err) {
             const int e = h_ids_[hint_offset(tl) + r * g_.n_used + j];
             if (e < 0 || e >= g_.n_expert || std::find(warm_ids_.begin(), warm_ids_.end(), e) != warm_ids_.end()) continue;
             if (const auto* p = tier_->locate(tl, e).pinned) {
-                pool->warm_expert(tier_->fmt(tl), p);
+                pool->warm_expert(tier_->fmt(tl, e), p);
                 warm_ids_.push_back(e);
             }
         }

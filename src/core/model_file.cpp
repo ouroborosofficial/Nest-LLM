@@ -522,6 +522,7 @@ bool ModelFile::register_gguf_view(std::string& err) const {
         // a tensor may name another section (the Engram table); its offset is relative to that section
         const Section* sec = gg;
         if (const Json* sn = t.get("section"); sn != nullptr && sn->is_string()) {
+            if (sn->s == "external" && name == "per_layer_token_embd.weight") continue;
             sec = find(sn->s);
             if (sec == nullptr) {
                 err = path_ + ": tensor " + name + " names a missing section " + sn->s;

@@ -261,9 +261,10 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
         return false;
     }
     if (tu->vec_dot_type != tg->vec_dot_type || n_embd % ggml_blck_size((ggml_type) up_type) ||
-        (up_type != gu_type && (gu_type == GGML_TYPE_NVFP4 || up_type == GGML_TYPE_NVFP4 || gu_type == GGML_TYPE_Q2_0 ||
-                               up_type == GGML_TYPE_Q2_0))) {
-        // NVFP4 and Q2_0 gate and up matrices must use the same type.
+        (up_type != gu_type && (gu_type == GGML_TYPE_NVFP4 || up_type == GGML_TYPE_NVFP4 ||
+                               gu_type == GGML_TYPE_Q1_0 || up_type == GGML_TYPE_Q1_0 ||
+                               gu_type == GGML_TYPE_Q2_0 || up_type == GGML_TYPE_Q2_0))) {
+        // NVFP4, Q1_0 and Q2_0 gate and up matrices must use the same type.
         err = "native experts: gate type " + std::to_string(gu_type) + " and up type " + std::to_string(up_type) +
               " cannot share one layer";
         return false;
@@ -282,8 +283,9 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
         err = "native experts: intermediate width larger than the pool's buffers";
         return false;
     }
-    if ((gu_type == GGML_TYPE_Q2_0 && n_embd > kActMaxWidth) || (d_type == GGML_TYPE_Q2_0 && n_ff > kActMaxWidth)) {
-        err = "native experts: Q2_0 row width larger than the pool's buffers";
+    if (((gu_type == GGML_TYPE_Q1_0 || gu_type == GGML_TYPE_Q2_0) && n_embd > kActMaxWidth) ||
+        ((d_type == GGML_TYPE_Q1_0 || d_type == GGML_TYPE_Q2_0) && n_ff > kActMaxWidth)) {
+        err = "native experts: Q1_0/Q2_0 row width larger than the pool's buffers";
         return false;
     }
     // an MXFP8 down reads whole 128-value blocks: its rows end in zero columns past n_ff

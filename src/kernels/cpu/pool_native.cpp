@@ -33,14 +33,20 @@ void ExpertPool::native_gu_range(int e, int r0, int r1, int which) {
     bool have_act = q2_native_kernels(jf.gu_type) && jf.n_embd <= kActMaxWidth && j.nt > 0;
     for (int t = 0; have_act && t < j.nt; ++t) have_act = j.act[t] != nullptr;
     if (have_act) {
-        // a native Q2_0 pack: gate and up rows on the Q2_0 kernels, then the layer's SwiGLU
+        // a native Q1_0 / Q2_0 pack: gate and up rows on the AVX-512/AVX2/NEON kernels, then the layer's SwiGLU
         thread_local float gbuf[MAXT][kNativeMaxFF], ubuf[MAXT][kNativeMaxFF];
         float* gp[MAXT];
         float* up[MAXT];
         for (int t = 0; t < j.nt; ++t) { gp[t] = gbuf[t]; up[t] = ubuf[t]; }
-        const int nbk = (int) (jf.n_embd / 64);
-        q2_rows_any(j.blob, jf.gu_row, nbk, j.act, j.nt, gp, r0, r1);
-        q2_rows_any(j.blob + jf.up_off, jf.gu_row, nbk, j.act, j.nt, up, r0, r1);
+        if (jf.gu_type == 41) {
+            const int nbk = (int) (jf.n_embd / 128);
+            q1_rows_any(j.blob, jf.gu_row, nbk, j.act, j.nt, gp, r0, r1);
+            q1_rows_any(j.blob + jf.up_off, jf.gu_row, nbk, j.act, j.nt, up, r0, r1);
+        } else {
+            const int nbk = (int) (jf.n_embd / 64);
+            q2_rows_any(j.blob, jf.gu_row, nbk, j.act, j.nt, gp, r0, r1);
+            q2_rows_any(j.blob + jf.up_off, jf.gu_row, nbk, j.act, j.nt, up, r0, r1);
+        }
         const SwiGlu glu{jf.swiglu_limit, jf.gate_softcap, jf.up_softcap, jf.gelu};
         for (int t = 0; t < j.nt; ++t)
             for (int r = r0; r < r1; ++r)
@@ -135,10 +141,13 @@ void ExpertPool::native_down_range(int e, int r0, int r1) {
         return;
     }
     if (q2_native_kernels(jf.d_type) && jf.n_ff <= kActMaxWidth) {
-        // Q2_0 down (most IQ layers): the AVX-512 kernel, ggml-cpu has only a scalar one on x86
+        // Q1_0 / Q2_0 down: the AVX-512 / AVX2 kernel, ggml-cpu has only a scalar one on x86
         const ActQ* a2[MAXT];
         for (int t = 0; t < j.nt; ++t) a2[t] = &sb.a2[t];
-        q2_rows_any(j.blob + jf.down_off, jf.d_row, (int) (jf.n_ff / 64), a2, j.nt, j.out, r0, r1);
+        if (jf.d_type == 41)
+            q1_rows_any(j.blob + jf.down_off, jf.d_row, (int) (jf.n_ff / 128), a2, j.nt, j.out, r0, r1);
+        else
+            q2_rows_any(j.blob + jf.down_off, jf.d_row, (int) (jf.n_ff / 64), a2, j.nt, j.out, r0, r1);
         return;
     }
     if (exl3_supported(jf.d_type) || stq_pair_supported(jf.d_type)) {

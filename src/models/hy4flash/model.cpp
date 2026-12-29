@@ -113,10 +113,17 @@ Hy4Model::~Hy4Model() {
         }
     }
     for (auto& [name, t] : dev_) {
+        if (t.in_arena) continue;
         void* p = t.q8_planes_base ? (t.q8_planes_row0 == 0 ? t.q8_planes_base : nullptr) : t.ptr;
         if (p) {
             const core::OnDevice dev(t.device >= 0 ? t.device : device_);
             cudaFree(p);
+        }
+    }
+    for (auto [dev_id, ptr] : dense_arenas_) {
+        if (ptr) {
+            const core::OnDevice dev(dev_id >= 0 ? dev_id : device_);
+            cudaFree(ptr);
         }
     }
     if (fd_ >= 0) platform::close_fd(fd_);
@@ -225,12 +232,30 @@ core::ExpertTierSpec Hy4Model::tier_spec(int card) const {
         s.layer_weights.assign(std::begin(kLayerSlotWeights), std::end(kLayerSlotWeights));
     else if (s.n_expert == 512 && g.n_layers - g.n_dense == 41 && n > 0 && n < 41)   // a split card: its slice of the weights
         s.layer_weights.assign(kLayerSlotWeights + (lo - g.n_dense), kLayerSlotWeights + (lo - g.n_dense) + n);
+    // Value-per-byte weighting for heterogeneous mixed-bitwidth packs (e.g. GSQ-RCO Q1_0 early layers at 0.95 MiB vs
+    // IQ2/IQ3 late layers at 1.74-2.37 MiB, or mixed STQ+IQ2 packs): each MB buys more GPU hits on smaller layers.
+    if ((int) s.layer_weights.size() == n && n > 0) {
+        uint64_t min_b = UINT64_MAX, max_b = 0, sum_b = 0;
+        for (int i = 0; i < n; ++i) {
+            const uint64_t b = s.layers[(size_t) i].blob_bytes;
+            if (b > 0) { min_b = std::min(min_b, b); max_b = std::max(max_b, b); sum_b += b; }
+        }
+        if (min_b < max_b && sum_b > 0) {
+            const double mean_b = (double) sum_b / (double) n;
+            for (int i = 0; i < n; ++i) {
+                const uint64_t b = s.layers[(size_t) i].blob_bytes;
+                if (b > 0) s.layer_weights[(size_t) i] *= (float) std::sqrt(mean_b / (double) b);
+            }
+        }
+    }
     s.share_max_tokens = kMaxChunk;
     s.share_stride = expert_stride();
     s.lend_segment = kExpertLendSegment;
-    if (has_stq_layers()) {   // the STQ decode's non-evicting fetch slots for cold RAM misses, and the peer card's
-        s.fetch_scratch = 24;                 // reserved prefill buffers beside its decode tier (the tier caps them at 10% of its free VRAM)
-        s.fetch_spill_hits = gpus_.cards.size() <= 1;   // stage ready pinned RAM hits through non-evicting scratch while spilling
+    // Non-evicting PCIe fetch scratch lets cold RAM misses stream over PCIe to the GPU without thrashing warm LRU
+    // slots (works across all GGML/IQ2/Q2_0/NVFP4/STQ expert formats; 16 blobs x 2 double-buffered banks ~ 76 MiB).
+    s.fetch_scratch = 16;
+    s.fetch_spill_hits = gpus_.cards.size() <= 1;
+    if (has_stq_layers()) {
         // StqPeerPrefill's exact footprint on the peer at its largest chunk (2048 rows, 1536x1536): 99,237,440 B
         // beside the chunk's token rows and activations (6208 B per prompt row) -- 288.6 MiB at the 32768-row cap,
         // plus the 64 MiB its open() keeps back for streams and driver overhead: 384 MiB covers the worst chunk.
@@ -534,7 +559,20 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
     req_ = nullptr;   // the request is the caller's: only the hooks above read it, through this pointer
     if (!split_ok) return {model::Status::Error, "hy4flash: " + err};
 
-    uint64_t dense = 0;
+    struct StagedDense {
+        std::string name;
+        const TensorRef* ref = nullptr;
+        DevTensor d;
+        uint64_t past = 0;
+        uint64_t arena_off = 0;
+        bool head_bf16 = false;
+        bool head_ggml_deq = false;
+        bool router_bf16 = false;
+    };
+    std::vector<StagedDense> staged;
+    staged.reserve(pack_.tensors.size());
+    std::map<std::string, size_t> staged_idx;
+
     for (const auto& [name, t] : pack_.tensors) {
         if (name == "token_embd.weight") {
             const uint64_t row_bytes = t.type == kTypeBF16 ? (uint64_t) g.n_embd * 2
@@ -555,49 +593,123 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
             continue;
         }
         if (name == "per_layer_token_embd.weight") continue;
-        DevTensor d;
-        d.type = t.type;
-        d.bytes = t.bytes;
-        d.shape = t.shape;
-        // the output head: the pack's BF16 rows rounded to Q8_0 as they load, read by the target and the drafts alike
-        const bool head_q8 = name == "output.weight";
-        if (head_q8) {
-            if (t.type != kTypeBF16 || t.shape.size() != 2 || t.shape[0] % 32 != 0)
-                return {model::Status::Error, "hy4flash: output.weight is not BF16 rows of whole Q8_0 blocks"};
-            d.type = kTypeQ8_0;
-            d.bytes = t.shape[0] * t.shape[1] / 32 * 34;
+        StagedDense sd;
+        sd.name = name;
+        sd.ref = &t;
+        sd.d.type = t.type;
+        sd.d.bytes = t.bytes;
+        sd.d.shape = t.shape;
+        const bool is_head = name == "output.weight";
+        if (is_head) {
+            if (t.shape.size() != 2 || t.shape[0] % 32 != 0)
+                return {model::Status::Error, "hy4flash: output.weight is not 2D rows of whole Q8_0 blocks"};
+            if (t.type == kTypeBF16) {
+                sd.head_bf16 = true;
+            } else if (t.type == kTypeQ8_0) {
+                // already Q8_0: direct copy to GPU
+            } else {
+                const ggml_type_traits* tr = ggml_get_type_traits((ggml_type) t.type);
+                if (!tr || !tr->to_float || tr->blck_size <= 0 || t.shape[0] % (uint64_t) tr->blck_size != 0)
+                    return {model::Status::Error, "hy4flash: unsupported output.weight type " +
+                                                  std::string(ggml_type_name((uint32_t) t.type))};
+                sd.head_ggml_deq = true;
+            }
+            sd.d.type = kTypeQ8_0;
+            sd.d.bytes = t.shape[0] * t.shape[1] / 32 * 34;
         }
-        // The router's weights are BF16 in the checkpoint and F32 in the pack (low 16 bits are zero): load as BF16
-        // (exact bit-for-bit logits, 123 MiB VRAM saved -> ~32 more expert slots on GPU 0, half router traffic).
-        const bool router_bf16 = t.type == kTypeF32 && name.size() > kRouterSuffix.size() &&
-                                 name.compare(name.size() - kRouterSuffix.size(), kRouterSuffix.size(), kRouterSuffix) == 0;
-        if (router_bf16) {
-            d.type = kTypeBF16;
-            d.bytes = t.bytes / 2;
+        sd.router_bf16 = t.type == kTypeF32 && name.size() > kRouterSuffix.size() &&
+                         name.compare(name.size() - kRouterSuffix.size(), kRouterSuffix.size(), kRouterSuffix) == 0;
+        if (sd.router_bf16) {
+            sd.d.type = kTypeBF16;
+            sd.d.bytes = t.bytes / 2;
         }
-        // the card of a split runs the tensor's layer (the global tensors and the head ride with the head card)
         const int tl = model::pack_json::tensor_layer(name);
-        d.device = card_device(tl >= 0 ? card_of(tl) : head_card());
-        OnDevice here(d.device);
-        // the prompt products (MMQ) read the last row of a matrix whose rows are not a multiple of 256 values on to the next
-        // multiple: zeros past the end, so the read stays inside the allocation wherever it lies
-        const uint64_t past = !t.shape.empty() && prefill::mmq::supported(d.type) ? prefill::mmq::read_past_bytes(d.type, (int64_t) t.shape[0]) : 0;
-        if (cudaMalloc(&d.ptr, d.bytes + past) != cudaSuccess) return {model::Status::Error, "hy4flash: out of device memory loading " + name};
-        if (past > 0 && cudaMemset((uint8_t*) d.ptr + d.bytes, 0, past) != cudaSuccess) {
-            cudaFree(d.ptr);
-            return {model::Status::Error, "hy4flash: cannot clear the tail of " + name};
+        sd.d.device = card_device(tl >= 0 ? card_of(tl) : head_card());
+        sd.past = !t.shape.empty() && prefill::mmq::supported(sd.d.type) ? prefill::mmq::read_past_bytes(sd.d.type, (int64_t) t.shape[0]) : 0;
+        staged_idx[name] = staged.size();
+        staged.push_back(std::move(sd));
+    }
+
+    // Sub-allocate all dense tensors per card inside one contiguous 256-byte-aligned CUDA arena to eliminate WDDM/CUDA
+    // 2 MiB page-granule fragmentation (~600 MiB saved on 16 GB cards -> +320 extra GPU expert slots!).
+    // Place pack_pair Q8_0 siblings strictly adjacent (b.ptr == a.ptr + a.bytes) so attach() repacks them in-place.
+    auto align256 = [](uint64_t v) { return (v + 255ull) & ~255ull; };
+    auto is_q8_pair_ok = [](const DevTensor& d) -> bool {
+        if (d.type != kTypeQ8_0 || d.shape.size() != 2) return false;
+        const uint64_t n_in = d.shape[0], n_out = d.shape[1];
+        return n_in >= 256 && (n_in % 256) == 0 && n_out >= 2 && (n_out % 2) == 0 && d.bytes == n_out * (n_in / 32) * 34;
+    };
+    std::vector<bool> placed(staged.size(), false);
+    std::map<int, uint64_t> arena_sizes;
+    auto place_pair = [&](const std::string& na, const std::string& nb) {
+        auto ia = staged_idx.find(na), ib = staged_idx.find(nb);
+        if (ia == staged_idx.end() || ib == staged_idx.end()) return;
+        size_t a = ia->second, b = ib->second;
+        if (placed[a] || placed[b]) return;
+        if (staged[a].d.device != staged[b].d.device || staged[a].d.shape[0] != staged[b].d.shape[0]) return;
+        if (!is_q8_pair_ok(staged[a].d) || !is_q8_pair_ok(staged[b].d)) return;
+        uint64_t& cur = arena_sizes[staged[a].d.device];
+        cur = align256(cur);
+        staged[a].arena_off = cur;
+        cur += staged[a].d.bytes;
+        staged[b].arena_off = cur;
+        const uint64_t p_tail = std::max(staged[a].past, staged[b].past);
+        cur += staged[b].d.bytes + p_tail;
+        staged[a].past = 0;   // tail belongs at end of combined pair
+        staged[b].past = p_tail;
+        placed[a] = placed[b] = true;
+    };
+    for (int l = 0; l < g.n_layers; ++l) {
+        const std::string p = "blk." + std::to_string(l) + ".";
+        place_pair(p + "attn_q_a.weight", p + "attn_kv_a_mqa.weight");
+        if (l < g.n_dense) place_pair(p + "ffn_gate.weight", p + "ffn_up.weight");
+        else place_pair(p + "ffn_gate_shexp.weight", p + "ffn_up_shexp.weight");
+    }
+    for (size_t i = 0; i < staged.size(); ++i) {
+        if (placed[i]) continue;
+        uint64_t& cur = arena_sizes[staged[i].d.device];
+        cur = align256(cur);
+        staged[i].arena_off = cur;
+        cur += staged[i].d.bytes + staged[i].past;
+        placed[i] = true;
+    }
+    std::map<int, uint8_t*> arena_ptrs;
+    for (auto& [dev_id, total_b] : arena_sizes) {
+        OnDevice here(dev_id);
+        void* ptr = nullptr;
+        if (cudaMalloc(&ptr, (size_t) total_b) != cudaSuccess)
+            return {model::Status::Error, "hy4flash: out of device memory allocating dense arena (" + std::to_string(total_b >> 20) + " MiB)"};
+        dense_arenas_.emplace_back(dev_id, ptr);
+        arena_ptrs[dev_id] = static_cast<uint8_t*>(ptr);
+    }
+
+    uint64_t dense = 0;
+    for (auto& sd : staged) {
+        sd.d.ptr = arena_ptrs[sd.d.device] + sd.arena_off;
+        sd.d.in_arena = true;
+        if (sd.past > 0) {
+            OnDevice here(sd.d.device);
+            if (cudaMemset(static_cast<uint8_t*>(sd.d.ptr) + sd.d.bytes, 0, (size_t) sd.past) != cudaSuccess)
+                return {model::Status::Error, "hy4flash: cannot clear the tail of " + sd.name};
         }
         core::LoadItem it;
         it.file = file;
-        it.off = t.offset;
-        it.bytes = t.bytes;
-        it.dev = d.ptr;
-        it.device = d.device;
-        if (head_q8) it.conv = core::Conv::Bf16ToQ8_0;
-        if (router_bf16) it.conv = core::Conv::Bf16High;
+        it.off = sd.ref->offset;
+        it.bytes = sd.ref->bytes;
+        if (sd.head_ggml_deq) {
+            head_raw_.resize(sd.ref->bytes);
+            head_raw_type_ = sd.ref->type;
+            head_raw_shape_ = sd.ref->shape;
+            it.host = head_raw_.data();
+        } else {
+            it.dev = sd.d.ptr;
+            it.device = sd.d.device;
+            if (sd.head_bf16) it.conv = core::Conv::Bf16ToQ8_0;
+            if (sd.router_bf16) it.conv = core::Conv::Bf16High;
+        }
         reads.add(it);
-        dense += d.bytes;
-        dev_.emplace(name, std::move(d));
+        dense += sd.d.bytes;
+        dev_.emplace(sd.name, std::move(sd.d));
     }
     // DFLY HOOK: the drafter's weights, with the dense ones so the context is sized after them (no pack drafter, or --spec 0: none)
     spec_ = req.spec;
@@ -619,11 +731,17 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
     if (pack_.engram.present) {
         engram_ = std::make_unique<ngram::PleReader>();
         const EngramInfo& e = pack_.engram;
+        const std::string& epath = e.file_path.empty() ? path : e.file_path;
+        if (!e.file_path.empty()) {
+            basalt::log::info("basalt hy4flash", "engram: split-drive E4M3 table -> %s (%.2f GiB, --ple-io %s)",
+                              epath.c_str(), (double) (e.rows * (uint64_t) e.row_bytes) / (double) kGiB,
+                              req.ple_io.empty() ? "direct" : req.ple_io.c_str());
+        }
         if (req.ple_io == "ram") {
-            if (!engram_ram_.open(path, e.file_offset, e.rows * (uint64_t) e.row_bytes, core::RamTable::kNgramPart, reads, err) ||
+            if (!engram_ram_.open(epath, e.file_offset, e.rows * (uint64_t) e.row_bytes, core::RamTable::kNgramPart, reads, err) ||
                 !engram_->open_ram(engram_ram_.data(), e.rows, err, e.row_bytes))
                 return {model::Status::Error, "hy4flash: " + err};
-        } else if (!engram_->open(path, e.file_offset, e.rows, 256, 1 << 20, err, e.row_bytes)) {
+        } else if (!engram_->open(epath, e.file_offset, e.rows, 256, 1 << 20, err, e.row_bytes)) {
             return {model::Status::Error, "hy4flash: " + err};
         }
     }
@@ -727,6 +845,38 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
 model::Result Hy4Model::attach(const model::LoadRequest&, std::vector<std::unique_ptr<model::ModelSession>>&) {
     const core::OnDevice on(device_);
     std::string err;
+    if (!head_raw_.empty()) {
+        // Dequantize a quantized GGML output.weight (e.g. IQ3_S or Q3_K from GSQ-RCO GGUFs) into GPU Q8_0 rows once.
+        auto it = dev_.find("output.weight");
+        if (it == dev_.end() || !it->second.ptr || head_raw_shape_.size() != 2)
+            return {model::Status::Error, "hy4flash: missing output.weight device buffer for quantized head"};
+        const ggml_type_traits* tr = ggml_get_type_traits((ggml_type) head_raw_type_);
+        if (!tr || !tr->to_float)
+            return {model::Status::Error, "hy4flash: no dequantizer for output.weight type " + std::to_string(head_raw_type_)};
+        const int64_t n_in = (int64_t) head_raw_shape_[0];
+        const int64_t n_out = (int64_t) head_raw_shape_[1];
+        const size_t src_row = ggml_row_size((ggml_type) head_raw_type_, n_in);
+        const size_t dst_row = (size_t) (n_in / 32) * 34;
+        if (src_row * (size_t) n_out != head_raw_.size() || dst_row * (size_t) n_out != it->second.bytes)
+            return {model::Status::Error, "hy4flash: output.weight byte count mismatch during Q8_0 conversion"};
+        constexpr int64_t kChunkRows = 2048;
+        std::vector<float> fbuf((size_t) kChunkRows * (size_t) n_in);
+        std::vector<uint8_t> qbuf((size_t) kChunkRows * dst_row);
+        OnDevice here(it->second.device);
+        for (int64_t r0 = 0; r0 < n_out; r0 += kChunkRows) {
+            const int64_t nr = std::min(kChunkRows, n_out - r0);
+            for (int64_t r = 0; r < nr; ++r)
+                tr->to_float(head_raw_.data() + (size_t) (r0 + r) * src_row, fbuf.data() + (size_t) r * (size_t) n_in, n_in);
+            ggml_quantize_chunk(GGML_TYPE_Q8_0, fbuf.data(), qbuf.data(), 0, nr, n_in);
+            if (basalt::core::device_copy(static_cast<uint8_t*>(it->second.ptr) + (size_t) r0 * dst_row, qbuf.data(),
+                                          (size_t) nr * dst_row, cudaMemcpyHostToDevice) != cudaSuccess)
+                return {model::Status::Error, "hy4flash: device copy failed uploading Q8_0 output.weight"};
+        }
+        basalt::log::info("basalt hy4flash", "output.weight: converted %s -> Q8_0 (%.1f MiB on GPU)",
+                          ggml_type_name((uint32_t) head_raw_type_), (double) it->second.bytes / 1048576.0);
+        head_raw_.clear();
+        head_raw_.shrink_to_fit();
+    }
     {   // Repack eligible 2D Q8_0 dense projections in-place to wgemm::q8_planes (0 extra persistent VRAM) for
         // native_q8_planes_mmvq in decode and prefill::q8 INT8 tensor-core GEMM in prompt chunks.
         auto ends_with = [](const std::string& s, std::string_view suf) {
@@ -745,6 +895,17 @@ model::Result Hy4Model::attach(const model::LoadRequest&, std::vector<std::uniqu
             uint64_t max_b = 0;
             for (const auto& [name, d] : dev_)
                 if (d.device == dev_id && eligible(name, d)) max_b = std::max(max_b, d.bytes);
+            for (int l = 0; l < pack_.geo.n_layers; ++l) {
+                const std::string p = "blk." + std::to_string(l) + ".";
+                auto bump_pair = [&](const std::string& na, const std::string& nb) {
+                    auto ia = dev_.find(na), ib = dev_.find(nb);
+                    if (ia != dev_.end() && ib != dev_.end() && ia->second.device == dev_id && ib->second.device == dev_id)
+                        max_b = std::max(max_b, ia->second.bytes + ib->second.bytes);
+                };
+                bump_pair(p + "attn_q_a.weight", p + "attn_kv_a_mqa.weight");
+                if (l < pack_.geo.n_dense) bump_pair(p + "ffn_gate.weight", p + "ffn_up.weight");
+                else bump_pair(p + "ffn_gate_shexp.weight", p + "ffn_up_shexp.weight");
+            }
             if (max_b == 0) continue;
             OnDevice here(dev_id);
             void* tmp = nullptr;
@@ -764,6 +925,36 @@ model::Result Hy4Model::attach(const model::LoadRequest&, std::vector<std::uniqu
                 const int64_t total = n_a + n_b;
                 const size_t codes_a = (size_t) n_a * (size_t) n_in, codes_b = (size_t) n_b * (size_t) n_in;
                 const size_t sc_a = (size_t) n_a * (size_t) (n_in / 32) * 2, sc_b = (size_t) n_b * (size_t) (n_in / 32) * 2;
+                const bool inplace_arena = a.in_arena && b.in_arena &&
+                                           (static_cast<uint8_t*>(a.ptr) + a.bytes == static_cast<uint8_t*>(b.ptr));
+                if (inplace_arena) {
+                    // Repack both siblings into tmp, then write combined [codes_a | codes_b | sc_a | sc_b] back into
+                    // the contiguous arena slice (exact same byte count, zero cudaMalloc / cudaFree!).
+                    auto* dst = static_cast<uint8_t*>(a.ptr);
+                    auto* ta = static_cast<uint8_t*>(tmp);
+                    auto* tb = ta + a.bytes;
+                    kernels::wgemm::q8_planes(a.ptr, n_a, n_in, ta, nullptr);
+                    kernels::wgemm::q8_planes(b.ptr, n_b, n_in, tb, nullptr);
+                    bool ok = basalt::core::device_copy(dst, ta, codes_a, cudaMemcpyDeviceToDevice) == cudaSuccess &&
+                              basalt::core::device_copy(dst + codes_a, tb, codes_b, cudaMemcpyDeviceToDevice) == cudaSuccess &&
+                              basalt::core::device_copy(dst + codes_a + codes_b, ta + codes_a, sc_a, cudaMemcpyDeviceToDevice) == cudaSuccess &&
+                              basalt::core::device_copy(dst + codes_a + codes_b + sc_a, tb + codes_b, sc_b, cudaMemcpyDeviceToDevice) == cudaSuccess;
+                    if (!ok) return {model::Status::Error, "hy4flash: device copy failed packing arena pair " + na + " + " + nb};
+                    cudaDeviceSynchronize();
+                    a.ptr = dst;
+                    a.q8_planes = true;
+                    a.q8_planes_base = dst;
+                    a.q8_planes_scales = reinterpret_cast<const uint16_t*>(dst + codes_a + codes_b);
+                    a.q8_planes_row0 = 0;
+                    a.q8_planes_total = (int) total;
+                    b.ptr = dst + codes_a;
+                    b.q8_planes = true;
+                    b.q8_planes_base = dst;
+                    b.q8_planes_scales = reinterpret_cast<const uint16_t*>(dst + codes_a + codes_b + sc_a);
+                    b.q8_planes_row0 = (int) n_a;
+                    b.q8_planes_total = (int) total;
+                    return {};
+                }
                 void* packed = nullptr;
                 if (cudaMalloc(&packed, (size_t) (a.bytes + b.bytes)) != cudaSuccess) {
                     cudaGetLastError();
@@ -784,15 +975,17 @@ model::Result Hy4Model::attach(const model::LoadRequest&, std::vector<std::uniqu
                     return {model::Status::Error, "hy4flash: device copy failed packing " + na + " + " + nb};
                 }
                 cudaDeviceSynchronize();
-                cudaFree(a.ptr);
-                cudaFree(b.ptr);
+                if (!a.in_arena) cudaFree(a.ptr);
+                if (!b.in_arena) cudaFree(b.ptr);
                 a.ptr = dst;
+                a.in_arena = false;
                 a.q8_planes = true;
                 a.q8_planes_base = packed;
                 a.q8_planes_scales = reinterpret_cast<const uint16_t*>(dst + codes_a + codes_b);
                 a.q8_planes_row0 = 0;
                 a.q8_planes_total = (int) total;
                 b.ptr = dst + codes_a;
+                b.in_arena = false;
                 b.q8_planes = true;
                 b.q8_planes_base = packed;
                 b.q8_planes_scales = reinterpret_cast<const uint16_t*>(dst + codes_a + codes_b + sc_a);

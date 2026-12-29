@@ -96,6 +96,31 @@ void q2_0_gguf_rows_multi_neon(const uint8_t* w, size_t row_bytes, int nblocks, 
     }
 }
 
+void q1_0_gguf_rows_multi_neon(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, int nt,
+                               float* const* out, int r0, int r1) {
+    for (int r = r0; r < r1; ++r) {
+        const uint8_t* row = w + (size_t) r * row_bytes;
+        for (int t = 0; t < nt; ++t) {
+            float acc = 0.f;
+            for (int b = 0; b < nblocks; ++b) {
+                const uint8_t* blk = row + (size_t) b * 18;
+                const float d = h2f(blk);
+                for (int c = 0; c < 4; ++c) {
+                    int sumi = 0;
+                    const int8_t* q = a[t]->q + b * 128 + c * 32;
+                    for (int bi = 0; bi < 4; ++bi) {
+                        const uint8_t byte = blk[2 + c * 4 + bi];
+                        for (int bit = 0; bit < 8; ++bit)
+                            sumi += ((byte >> bit) & 1) ? (int) q[bi * 8 + bit] : -(int) q[bi * 8 + bit];
+                    }
+                    acc += d * a[t]->scale[4 * b + c] * (float) sumi;
+                }
+            }
+            out[t][r] = acc;
+        }
+    }
+}
+
 void act_quant_q8_1_neon(const float* x, int n, ActQ& a) {
     a.nchunks = n / QKA;
     const float32x4_t half = vdupq_n_f32(0.5f), mhalf = vdupq_n_f32(-0.5f), zero = vdupq_n_f32(0.f);

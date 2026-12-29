@@ -147,4 +147,121 @@ void BASALT_Q2_EXPORT(q2_0_gguf_rows_multi_avx2)(const uint8_t* w, size_t row_by
     }
 }
 
+namespace {
+
+inline __m256i unpack32_q1_0(const uint8_t* codes4) {
+    uint32_t bits;
+    std::memcpy(&bits, codes4, 4);
+    const __m256i b = _mm256_set1_epi32((int) bits);
+    const __m256i shuf = _mm256_setr_epi8(
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+        2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3);
+    const __m256i mask = _mm256_setr_epi8(
+        1, 2, 4, 8, 16, 32, 64, (char) 128, 1, 2, 4, 8, 16, 32, 64, (char) 128,
+        1, 2, 4, 8, 16, 32, 64, (char) 128, 1, 2, 4, 8, 16, 32, 64, (char) 128);
+    const __m256i bytes = _mm256_shuffle_epi8(b, shuf);
+    const __m256i eq = _mm256_cmpeq_epi8(_mm256_and_si256(bytes, mask), mask);
+    return _mm256_and_si256(eq, _mm256_set1_epi8(2));
+}
+
+template <int NT>
+void rows_q1_0(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a, float* const* out, int r0, int r1) {
+    if (r0 >= r1) return;
+    if (nblocks <= 0) {
+        for (int t = 0; t < NT; ++t)
+            for (int r = r0; r < r1; ++r) out[t][r] = 0.f;
+        return;
+    }
+    alignas(32) float hxs[(MAXC / 4) * 8];
+    for (int b = 0; b < nblocks; ++b) {
+        float* hb = hxs + (size_t) b * 8;
+        for (int t = 0; t < NT; ++t)
+            hb[t] = (a[t]->hx[4 * b] + a[t]->hx[4 * b + 1]) + (a[t]->hx[4 * b + 2] + a[t]->hx[4 * b + 3]);
+        if constexpr (NT < 8) {
+            for (int t = NT; t < 8; ++t) hb[t] = 0.f;
+        }
+    }
+    const ActQ* const p0 = pick_ptr<0, NT>(a);
+    [[maybe_unused]] const ActQ* const p1 = pick_ptr<1, NT>(a);
+    [[maybe_unused]] const ActQ* const p2 = pick_ptr<2, NT>(a);
+    [[maybe_unused]] const ActQ* const p3 = pick_ptr<3, NT>(a);
+    [[maybe_unused]] const ActQ* const p4 = pick_ptr<4, NT>(a);
+    [[maybe_unused]] const ActQ* const p5 = pick_ptr<5, NT>(a);
+    [[maybe_unused]] const ActQ* const p6 = pick_ptr<6, NT>(a);
+    [[maybe_unused]] const ActQ* const p7 = pick_ptr<7, NT>(a);
+    float* const o0 = pick_ptr<0, NT>(out);
+    [[maybe_unused]] float* const o1 = pick_ptr<1, NT>(out);
+    [[maybe_unused]] float* const o2 = pick_ptr<2, NT>(out);
+    [[maybe_unused]] float* const o3 = pick_ptr<3, NT>(out);
+    [[maybe_unused]] float* const o4 = pick_ptr<4, NT>(out);
+    [[maybe_unused]] float* const o5 = pick_ptr<5, NT>(out);
+    [[maybe_unused]] float* const o6 = pick_ptr<6, NT>(out);
+    [[maybe_unused]] float* const o7 = pick_ptr<7, NT>(out);
+    for (int r = r0; r < r1; ++r) {
+        __m256 a0 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a1 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a2 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a3 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a4 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a5 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a6 = _mm256_setzero_ps();
+        [[maybe_unused]] __m256 a7 = _mm256_setzero_ps();
+        __m256 vcorr = _mm256_setzero_ps();
+        const uint8_t* blk = w + (size_t) r * row_bytes;
+        int b = 0;
+        do {
+            const __m256 vd = _mm256_set1_ps(h2f(blk));
+            vcorr = _mm256_add_ps(vcorr, _mm256_mul_ps(vd, _mm256_load_ps(hxs + (size_t) b * 8)));
+            auto mac = [&](__m256& acc, const int8_t* qp, const float* sp, __m256i wv) {
+                const __m256i dot = q2_dot4(wv, _mm256_loadu_si256((const __m256i*) qp));
+                acc = _mm256_fmadd_ps(_mm256_mul_ps(vd, _mm256_broadcast_ss(sp)), _mm256_cvtepi32_ps(dot), acc);
+            };
+            for (int h = 0; h < 4; ++h) {
+                const __m256i wv = unpack32_q1_0(blk + 2 + (size_t) h * 4);
+                const size_t qoff = (size_t) b * 128 + (size_t) h * 32;
+                const size_t soff = (size_t) b * 4 + (size_t) h;
+                if constexpr (NT > 0) mac(a0, p0->q + qoff, p0->scale + soff, wv);
+                if constexpr (NT > 1) mac(a1, p1->q + qoff, p1->scale + soff, wv);
+                if constexpr (NT > 2) mac(a2, p2->q + qoff, p2->scale + soff, wv);
+                if constexpr (NT > 3) mac(a3, p3->q + qoff, p3->scale + soff, wv);
+                if constexpr (NT > 4) mac(a4, p4->q + qoff, p4->scale + soff, wv);
+                if constexpr (NT > 5) mac(a5, p5->q + qoff, p5->scale + soff, wv);
+                if constexpr (NT > 6) mac(a6, p6->q + qoff, p6->scale + soff, wv);
+                if constexpr (NT > 7) mac(a7, p7->q + qoff, p7->scale + soff, wv);
+            }
+            blk += 18;
+        } while (++b < nblocks);
+        alignas(32) float corr[8];
+        _mm256_store_ps(corr, vcorr);
+        if constexpr (NT > 0) o0[r] = hsum8(a0) - corr[0];
+        if constexpr (NT > 1) o1[r] = hsum8(a1) - corr[1];
+        if constexpr (NT > 2) o2[r] = hsum8(a2) - corr[2];
+        if constexpr (NT > 3) o3[r] = hsum8(a3) - corr[3];
+        if constexpr (NT > 4) o4[r] = hsum8(a4) - corr[4];
+        if constexpr (NT > 5) o5[r] = hsum8(a5) - corr[5];
+        if constexpr (NT > 6) o6[r] = hsum8(a6) - corr[6];
+        if constexpr (NT > 7) o7[r] = hsum8(a7) - corr[7];
+    }
+}
+
+}  // namespace
+
+void BASALT_Q2_EXPORT(q1_0_gguf_rows_multi_avx2)(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* const* a,
+                                                 int nt, float* const* out, int r0, int r1) {
+    for (int t0 = 0; t0 < nt; t0 += MAXT) {
+        const int k = nt - t0 < MAXT ? nt - t0 : MAXT;
+        switch (k) {
+            case 1: rows_q1_0<1>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 2: rows_q1_0<2>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 3: rows_q1_0<3>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 4: rows_q1_0<4>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 5: rows_q1_0<5>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 6: rows_q1_0<6>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 7: rows_q1_0<7>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            case 8: rows_q1_0<8>(w, row_bytes, nblocks, a + t0, out + t0, r0, r1); break;
+            default: break;
+        }
+    }
+}
+
 }  // namespace basalt::kernels::cpu

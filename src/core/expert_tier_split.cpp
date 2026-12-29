@@ -55,8 +55,30 @@ uint64_t ExpertTier::floor_credit(const OpenProbe& p, uint64_t beside) const {
 
 int ExpertTier::copies_in(const OpenProbe& p, uint64_t room) const {
     int n = (int) core::policy::slots_beside(room, p.reserve.copies + p.vram_floor, p.one_each, n_expert_);
-    if (p.any_per_expert)
+    if (p.any_per_expert) {
         n = (int) std::max<int64_t>(n, fit_tiered_slots(room, p.reserve.copies, p.vram_floor, n_expert_));
+    } else if (!s_.layer_weights.empty() && (int) s_.layer_weights.size() == n_layers_) {
+        // When layer_weights shifts slots onto smaller heterogeneous layers (e.g. Q1_0 early layers vs IQ2/IQ3 late
+        // layers), the weighted arena uses less VRAM than `n * one_each_`; size against exact weighted slot bytes.
+        const uint64_t keep = p.reserve.copies + p.vram_floor + (4ull << 20) + ExpertCache::kReadPast;
+        if (room > keep) {
+            const uint64_t budget = room - keep;
+            auto weighted_bytes = [&](int mid) -> uint64_t {
+                const std::vector<int64_t> counts = base_counts_for(mid, /*allow_weighted=*/true);
+                uint64_t sum = 0;
+                for (int l = 0; l < n_layers_; ++l)
+                    sum += (uint64_t) counts[(size_t) l] * ((s_.layers[(size_t) l].blob_bytes + 255) / 256 * 256);
+                return sum;
+            };
+            int lo = n, hi = n_expert_;
+            while (lo < hi) {
+                const int mid = lo + (hi - lo + 1) / 2;
+                if (weighted_bytes(mid) <= budget) lo = mid;
+                else hi = mid - 1;
+            }
+            n = lo;
+        }
+    }
     return n;
 }
 

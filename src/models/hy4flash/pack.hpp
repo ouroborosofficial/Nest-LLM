@@ -78,6 +78,7 @@ inline bool layer_is_exl3(const ExpertLayer& el) {
 /// The Engram hash constants and table.
 struct EngramInfo {
     bool present = false;
+    std::string file_path;         ///< empty = inside pack file; non-empty = external split-drive E4M3 Engram file
     uint64_t file_offset = 0;      ///< absolute offset of row 0
     uint64_t rows = 0;
     uint32_t row_bytes = 96;       ///< F8_E4M3 values, one byte each
