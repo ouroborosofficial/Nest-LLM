@@ -67,6 +67,7 @@ OFFICIAL_BF16_REFS: dict[str, dict[str, Any]] = {
             "gpqa": {"score": 92.76, "label": "GPQA-Diamond"},
             "hle": {"score": None, "label": "HLE-Verified (text)"},
             "lcb": {"score": 83.05, "label": "LiveCodeBench v6"},
+            "lcbv6": {"score": 83.05, "label": "LiveCodeBench v6"},
             "tb21": {"score": 78.57, "label": "Terminal-Bench 2.1"},
             "deepswe11": {"score": 63.72, "label": "DeepSWE 1.1"},
             "ifeval": {"score": None, "label": "IFEval (Strict)"},
@@ -545,6 +546,83 @@ def verify_ifeval_constraint(text: str, instruction_id: str, kwargs: dict[str, A
     return True   # unsupported exotic IFEval check -> neutral
 
 
+def run_lcbv6_code_check(response_text: str, test_cases: list[dict[str, Any]], fn_name: str = "", timeout_s: int = 5) -> tuple[bool, str]:
+    """Execute a LiveCodeBench v6 solution against public + private stdin/functional test cases."""
+    blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", response_text, flags=re.S)
+    if not blocks:
+        return False, "no_code_block"
+    code = blocks[-1].strip()
+    if not code:
+        return False, "empty_code"
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tf:
+        if fn_name:
+            # Functional LeetCode-style harness
+            harness = (
+                "import sys, json\nfrom typing import *\nfrom collections import *\nfrom itertools import *\n"
+                "from functools import *\nfrom heapq import *\nfrom bisect import *\nimport math\n\n"
+                + code
+                + "\n\nif __name__ == '__main__':\n"
+                + "    payload = json.loads(sys.stdin.read())\n"
+                + "    fn = globals().get(" + repr(fn_name) + ")\n"
+                + "    if fn is None and 'Solution' in globals():\n"
+                + "        fn = getattr(Solution(), " + repr(fn_name) + ")\n"
+                + "    args = payload['args']\n"
+                + "    res = fn(*args)\n"
+                + "    print(json.dumps(res))\n"
+            )
+            tf.write(harness)
+        else:
+            tf.write(code + "\n")
+        tmp_path = tf.name
+    try:
+        checked = 0
+        for tc in test_cases:
+            inp = str(tc.get("input", ""))
+            exp = str(tc.get("output", "")).strip()
+            if fn_name:
+                # Parse newline-separated JSON args for functional tests
+                try:
+                    raw_lines = [ln for ln in inp.splitlines() if ln.strip() != ""]
+                    args = [json.loads(ln) for ln in raw_lines]
+                    exp_obj = json.loads(exp)
+                except Exception:
+                    continue
+                proc = subprocess.run(
+                    [sys.executable, tmp_path],
+                    input=json.dumps({"args": args}),
+                    capture_output=True, text=True, timeout=timeout_s,
+                )
+                if proc.returncode != 0:
+                    return False, f"tc{checked}_rc{proc.returncode}:{(proc.stderr or '').strip()[-120:]}"
+                try:
+                    got_obj = json.loads(proc.stdout.strip())
+                except Exception:
+                    return False, f"tc{checked}_badjson:{proc.stdout.strip()[:80]}"
+                if got_obj != exp_obj:
+                    return False, f"tc{checked}_wa"
+            else:
+                proc = subprocess.run(
+                    [sys.executable, tmp_path],
+                    input=inp,
+                    capture_output=True, text=True, timeout=timeout_s,
+                )
+                if proc.returncode != 0:
+                    return False, f"tc{checked}_rc{proc.returncode}:{(proc.stderr or '').strip()[-120:]}"
+                got_lines = [ln.rstrip() for ln in proc.stdout.strip().splitlines()]
+                exp_lines = [ln.rstrip() for ln in exp.splitlines()]
+                if got_lines != exp_lines:
+                    return False, f"tc{checked}_wa(got={got_lines[:2]!r} want={exp_lines[:2]!r})"
+            checked += 1
+        return (checked > 0), f"{checked}/{checked} tests"
+    except subprocess.TimeoutExpired:
+        return False, f"tc{checked}_timeout"
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
 def run_python_code_check(response_text: str, test_code: str, entry_point: str = "", timeout_s: int = 8) -> tuple[bool, str]:
     """Extract Python code block from model output and run unit tests in an isolated subprocess."""
     blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", response_text, flags=re.S)
@@ -781,6 +859,53 @@ def run_suite(
                 "entry_point": row["entry_point"],
             })
         eff_max_tok = min(max_tokens, 2048)
+    elif suite == "lcbv6":
+        import base64, pickle, zlib
+        label = "LiveCodeBench v6"
+        cache_dir = Path(tempfile.gettempdir()) / "nest_bench_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_file = cache_dir / "lcb_test6.jsonl"
+        if not cache_file.exists() or cache_file.stat().st_size < 10000:
+            url = "https://huggingface.co/datasets/livecodebench/code_generation_lite/resolve/main/test6.jsonl"
+            req = urllib.request.Request(url, headers={"User-Agent": "nest-bench/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                cache_file.write_bytes(resp.read())
+        rows = [json.loads(ln) for ln in cache_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        for row in rows:
+            pub = json.loads(row.get("public_test_cases") or "[]")
+            ptc = row.get("private_test_cases") or ""
+            priv: list[dict[str, Any]] = []
+            if ptc:
+                try:
+                    priv = json.loads(ptc)
+                except Exception:
+                    try:
+                        priv = json.loads(pickle.loads(zlib.decompress(base64.b64decode(ptc.encode()))))
+                    except Exception:
+                        priv = []
+            all_tcs = (pub + priv)[:15]
+            if not all_tcs:
+                continue
+            meta = json.loads(row["metadata"]) if isinstance(row.get("metadata"), str) and row["metadata"].strip() else (row.get("metadata") or {})
+            fn_name = str(meta.get("func_name") or "").strip()
+            starter = str(row.get("starter_code") or "").strip()
+            if fn_name and starter:
+                prompt = (
+                    f"Solve the following programming problem in Python 3. Return the complete working solution inside a single ```python``` code block.\n\n"
+                    f"{row['question_content']}\n\nStarter code:\n```python\n{starter}\n```"
+                )
+            else:
+                prompt = (
+                    f"Solve the following competitive programming problem in Python 3 reading from standard input (stdin) and writing to standard output (stdout). "
+                    f"Return the complete standalone Python program inside a single ```python``` code block.\n\n{row['question_content']}"
+                )
+            tasks.append({
+                "id": f"{row['question_id']}({row.get('difficulty','?')})",
+                "prompt": prompt,
+                "test_cases": all_tcs,
+                "fn_name": fn_name,
+            })
+        eff_max_tok = max_tokens
     else:
         raise ValueError(f"Unknown suite: {suite}")
 
@@ -822,6 +947,8 @@ def run_suite(
             detail = f"{sum(checks)}/{len(checks)} constraints"
         elif suite == "lcb":
             ok, detail = run_python_code_check(reply.content, task["test"], task["entry_point"])
+        elif suite == "lcbv6":
+            ok, detail = run_lcbv6_code_check(reply.content, task["test_cases"], task["fn_name"])
 
         return {
             "id": task["id"],
