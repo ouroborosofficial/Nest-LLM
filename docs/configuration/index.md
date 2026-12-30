@@ -88,7 +88,7 @@ Command line `--name`; the Where column says which config block takes it.
 | `allowed-host` | server | string, repeatable | none | Also answer to this `Host` name; `"*"` turns the check off. |
 | `cors-origin` | server | string, repeatable | none | Let web pages from this origin call `/v1/*`. |
 | `fit-max-tokens` | entry or engine | switch | off | Clamp `max_tokens` to the remaining context instead of a 400. |
-| `open` | server | switch | off | Open the web page when ready. |
+| `open` | server | switch (`--no-open`) | on | Open the Nest Monitor page (`/monitor`) in the browser once the model finishes loading (skipped on `--mock-engine` or headless/CI sessions). Set to `false`, pass `--no-open`, or set `NEST_OPEN=0` for terminal TUI only. |
 | `lazy` | server | switch | off | Start unloaded; load on the first request. Drops a sidecar encoder. |
 | `idle-unload` | entry or engine | seconds | off | Unload after this long idle. Frees VRAM for other programs. |
 | `idle-sleep` | entry or engine | seconds | off | Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. Linux only. [running](../running.md#sleep---idle-sleep) |

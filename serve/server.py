@@ -101,6 +101,83 @@ def grammar_entry(on: bool, cli: list[str], used: list[str]) -> tuple[bool, str]
     return (on, origin) if origin else None
 
 
+_TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
+_FALSY_ENV = frozenset({"0", "false", "no", "off"})
+
+
+def _parse_open_env(env) -> bool | None:
+    """Explicit env override for auto-opening Nest Monitor: True, False, or None if unset."""
+    for name in ("NEST_OPEN", "BASALT_OPEN"):
+        raw = env.get(name)
+        if raw is not None and raw.strip():
+            low = raw.strip().lower()
+            if low in _FALSY_ENV:
+                return False
+            if low in _TRUTHY_ENV:
+                return True
+            raise ValueError(f"{name}: expected 1/0, on/off, or true/false, got {raw!r}")
+    for name in ("NEST_NO_OPEN", "BASALT_NO_OPEN"):
+        raw = env.get(name)
+        if raw is not None and raw.strip().lower() in _TRUTHY_ENV:
+            return False
+    return None
+
+
+def _is_headless_env(env=None, platform: str | None = None) -> bool:
+    """True when auto-opening a browser window would fail or disturb a headless, CI, or non-display SSH session."""
+    e = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    if (e.get("CI") or "").strip().lower() in _TRUTHY_ENV or (e.get("GITHUB_ACTIONS") or "").strip().lower() in _TRUTHY_ENV:
+        return True
+    has_x = bool((e.get("DISPLAY") or "").strip() or (e.get("WAYLAND_DISPLAY") or "").strip())
+    if plat not in ("win32", "darwin") and not has_x:
+        return True
+    if (e.get("SSH_CONNECTION") or e.get("SSH_TTY")) and not has_x:
+        return True
+    return False
+
+
+def _is_test_runner() -> bool:
+    return "unittest" in sys.modules or "pytest" in sys.modules
+
+
+def should_auto_open(a, cli_argv: list[str], used_argv: list[str], env=None, platform: str | None = None,
+                     in_test: bool | None = None) -> bool:
+    """Decide whether to auto-open the Nest Monitor page once the model finishes loading.
+
+    Precedence: CLI (--open / --no-open) > config ("server": {"open": true|false}) >
+    env (NEST_OPEN / BASALT_OPEN / NEST_NO_OPEN) > default on (skipped automatically on
+    --mock-engine, headless/CI/SSH-without-display, or unit test runners).
+    """
+    names = ("--open", "--no-open")
+    if any(w in names for w in cli_argv):
+        return bool(a.open)
+    if any(w in names for w in used_argv):
+        return bool(a.open)
+    env_override = _parse_open_env(os.environ if env is None else env)
+    if env_override is not None:
+        return env_override
+    if not a.open or getattr(a, "mock_engine", False):
+        return False
+    if _is_test_runner() if in_test is None else in_test:
+        return False
+    if _is_headless_env(env=env, platform=platform):
+        return False
+    return True
+
+
+def open_monitor_page(url: str) -> None:
+    """Open Nest Monitor in the default browser without crashing the load thread on browser errors."""
+    import webbrowser
+    try:
+        opened = webbrowser.open(url)
+    except Exception as e:  # noqa: BLE001
+        print(tagged("warning", f"could not open {url} in browser: {e}"), flush=True)
+        return
+    if opened is not False:
+        print(tagged("monitor", f"opened {url} (--no-open for TUI only)"), flush=True)
+
+
 def open_when_ready(svc, url, now=False, opener=None):
     """Open the page once, after the first weights load; at once when no load is under way (mock, lazy)."""
     if opener is None:
@@ -657,6 +734,10 @@ def main() -> int:
     shared.settings_view = settings_view(a.config, sys.argv[1:])
     shared.build = engine_build_of(engine_bin) if engine_bin else None   # the console shows it before any model loads
     used_argv = settings[0][1]
+    try:
+        auto_open = should_auto_open(a, sys.argv[1:], used_argv)
+    except ValueError as e:
+        fail(str(e))
     if any(x == "--api-key" and i + 1 < len(used_argv) and not used_argv[i + 1].strip() or x.strip() == "--api-key="
            for i, x in enumerate(used_argv)):
         # an empty key would silently disable authentication
@@ -876,8 +957,10 @@ def main() -> int:
             for s in services:
                 s.on_loaded()
         # A fast engine can finish while the registration thread prepares the tokenizer.
-        if a.open:
-            open_when_ready(router.front, page + "monitor", now=bool(a.mock_engine or a.lazy))
+        if auto_open:
+            open_host = "127.0.0.1" if page_host in ("0.0.0.0", "", "::") else url_host(page_host)
+            open_when_ready(router.front, f"http://{open_host}:{page_port}/monitor",
+                            now=bool(a.mock_engine or a.lazy), opener=open_monitor_page)
         if not a.mock_engine and not a.lazy and first is not None:
             if multi or first in router.pools:
                 router.preload(first)                   # the first entry; a failed load leaves the others servable
