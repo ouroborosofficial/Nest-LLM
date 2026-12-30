@@ -97,11 +97,14 @@ const dur = ms => !num(ms) || ms <= 0 ? "-" : ms < 60000 ? BTI18N.t('ui.seconds'
 // the conversation cache, only when something is cached and a model is up
 const cached = (conv, live) => !["unloaded", "asleep", "loading"].includes(live.state) && conv && num(conv.parked) && conv.parked > 0;
 const usd = v => !num(v) || v === 0 ? "$0" : v < 0.01 ? `$${v.toFixed(4)}` : v < 1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${fmt(v, 2)}`;
-/* ---- the heat scale: 0..400 tok/s and up; only the colour of the live decode and prefill numbers uses it ---- */
-const HEAT = [[0, [42, 51, 60]], [.30, [90, 42, 30]], [.48, [184, 64, 26]], [.64, [242, 102, 43]], [.82, [255, 181, 71]], [1, [255, 241, 214]]];
+/* ---- the Nest emerald heat scale: adapts cleanly to Archival Light and Obsidian Dark ---- */
+const HEAT_DARK = [[0, [36, 48, 43]], [.30, [27, 94, 63]], [.48, [25, 135, 84]], [.64, [57, 165, 108]], [.82, [111, 191, 142]], [1, [209, 245, 223]]];
+const HEAT_LIGHT = [[0, [196, 206, 199]], [.30, [120, 178, 144]], [.48, [46, 145, 92]], [.64, [25, 135, 84]], [.82, [28, 99, 63]], [1, [16, 66, 43]]];
+const HEAT = HEAT_DARK;
 function heatAt(t) {
   t = clamp(t, 0, 1);
-  const i = HEAT.findIndex(s => s[0] >= t), b = HEAT[Math.max(1, i)], a = HEAT[Math.max(0, i - 1)];
+  const scale = (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme === "light") ? HEAT_LIGHT : HEAT_DARK;
+  const i = scale.findIndex(s => s[0] >= t), b = scale[Math.max(1, i)], a = scale[Math.max(0, i - 1)];
   const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
   return `rgb(${a[1].map((c, k) => Math.round(c + (b[1][k] - c) * f)).join(",")})`;
 }

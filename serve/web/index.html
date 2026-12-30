@@ -4,16 +4,19 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Basalt</title>
+<title>Nest Console</title>
 <link rel="icon" href="web/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="web/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="web/apple-touch-icon.png" sizes="180x180">
 <link rel="preload" href="fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/geist-mono-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="web/nest-logo-light.png" as="image">
+<link rel="preload" href="web/nest-logo-dark.png" as="image">
 <link rel="stylesheet" href="web/app.css">
 <link rel="stylesheet" href="web/buddy.css">
 <link rel="stylesheet" href="web/config.css">
 <link rel="stylesheet" href="web/rtl.css">
+<link rel="stylesheet" href="web/nest-theme.css">
 <script>
 // the language files: each dictionary loads when its language is picked (web/i18n.js)
 window.BASALT_LOCALE_FILES = {
@@ -28,6 +31,13 @@ window.BASALT_LOCALE_FILES = {
   tr: { name: "Türkçe", src: "web/i18n-tr.js" },
   zh: { name: "中文", src: "web/i18n-zh.js" },
 };
+// sync Nest Archival Light / Obsidian Dark before first paint
+try {
+  var _nt = localStorage.getItem("nest.monitor.theme");
+  document.documentElement.dataset.theme = (_nt === "dark" || _nt === "light") ? _nt : "light";
+} catch (_) {
+  try { document.documentElement.dataset.theme = "light"; } catch (__) {}
+}
 </script>
 <script src="web/i18n.js"></script>
 <script defer src="web/logs.js"></script>

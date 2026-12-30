@@ -67,12 +67,17 @@ class NestMonitorRoute(unittest.TestCase):
 
         for asset, ct in (("/web/nest-monitor.css", "text/css"),
                           ("/web/nest-monitor.js", "text/javascript"),
+                          ("/web/nest-theme.css", "text/css"),
                           ("/web/nest-logo-light.png", "image/png"),
                           ("/web/nest-logo-dark.png", "image/png")):
             c, h, b = _get(self.port, asset)
             self.assertEqual(c, 200, asset)
             self.assertIn(ct, h["content-type"])
             self.assertGreater(len(b), 100)
+
+        c, _, root_body = _get(self.port, "/")
+        self.assertEqual(c, 200)
+        self.assertRegex(root_body.decode("utf-8"), r'"web/nest-theme\.css\?v=[0-9a-f]{10}"')
 
     def test_monitor_split_port_web_only(self):
         api_port, web_port = _free_port(), _free_port()

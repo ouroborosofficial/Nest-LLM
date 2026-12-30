@@ -97,6 +97,11 @@ const BTBar = (function () {
     dots: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g></svg>`,
     restart: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.6 13.4a7.8 7.8 0 1 1-1.9-6.7L20 9M20 4.2V9h-4.8"/></svg>`,
     down: `<svg class="ic dn" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>`,
+    monitor: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6.5 14 9.5 10.5 12.5 13 15.5 8.5 17.5 11"/></svg>`,
+    console: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>`,
+    requests: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>`,
+    about: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8h.01"/></svg>`,
+    theme: `<svg class="ic ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2 12h2.5M19.5 12H22M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg><svg class="ic ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.4A8.5 8.5 0 1 1 9.6 3.6a6.8 6.8 0 0 0 10.8 10.8Z"/></svg>`,
   };
 
   let top = null, page = "console", M = null, locked = false, seen = false, lastName = "", last = "";
@@ -269,8 +274,9 @@ const BTBar = (function () {
     return pp(" r sm", `<button type="button" class="mi" data-k="s:best" data-act="best"${can ? "" : ` disabled title="${esc(t("topbar.shareNeeds"))}"`}><span class="tx">${esc(t("topbar.bestSession"))}</span></button>`
       + `<button type="button" class="mi" data-k="s:bench" data-act="bench"><span class="tx">${esc(t("topbar.bench"))}</span></button>`, t("topbar.share"));
   }
+  const brandLogo = `<a class="brand" href="monitor" data-k="brand" aria-label="Nest Monitor"><img class="nm-logo nm-logo-light" src="web/nest-logo-light.png" alt="Nest"><img class="nm-logo nm-logo-dark" src="web/nest-logo-dark.png" alt="Nest"></a>`;
   function markup() {
-    if (locked && !M) return `<a class="brand" href="./" data-view="console" data-k="brand"><img src="web/mark.svg" alt=""><span class="wordmark">Basalt</span></a>${verTag()}<span class="locked">${esc(t("ui.locked"))}</span>`;
+    if (locked && !M) return `${brandLogo}${verTag()}<span class="locked">${esc(t("ui.locked"))}</span>`;
     const v = view();
     if (v.name) lastName = v.name;
     const nm = v.name || (v.off ? lastName : "");
@@ -286,12 +292,20 @@ const BTBar = (function () {
     const icon = (k, label, svg, attrs, cls = "") => `<button type="button" class="tb${cls}" data-k="${k}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${svg}</button>`;
     const menu = (k, label, svg, pop) => `<div class="dd"${open === k ? " data-open" : ""}>${icon(k, label, svg, `data-dd="${k}" aria-haspopup="menu" aria-expanded="${open === k}"`)}${open === k ? pop(v) : ""}</div>`;
     const chatOpen = typeof BTChat !== "undefined" && !!BTChat && BTChat.isOpen();
-    return `<a class="brand" href="./" data-view="console" data-k="brand"><img src="web/mark.svg" alt=""><span class="wordmark">Basalt</span></a>${verTag()}<span class="sep"></span>`
-      + `<nav class="nav" aria-label="${esc(t("topbar.pages"))}"><a href="./" data-view="console"${cur("console")}>${esc(t("topbar.console"))}</a><a href="monitor">Monitor</a><a href="api-monitor" data-view="requests"${cur("requests")}>${esc(t("topbar.requests"))}${n}</a></nav>`
+    return `${brandLogo}${verTag()}<span class="sep"></span>`
+      + `<nav class="nav" aria-label="${esc(t("topbar.pages"))}">`
+      + `<a href="monitor">${ICO.monitor}<span>Monitor</span></a>`
+      + `<a href="./" data-view="console"${cur("console")}>${ICO.console}<span>${esc(t("topbar.console"))}</span></a>`
+      + `<a href="api-monitor" data-view="requests"${cur("requests")}>${ICO.requests}<span>${esc(t("topbar.requests"))}</span>${n}</a>`
+      + `<a href="monitor#chat">${ICO.chat}<span>${esc(t("topbar.chat"))}</span></a>`
+      + `<a href="monitor#about">${ICO.about}<span>About</span></a>`
+      + `</nav>`
       + `<span class="grow"></span><div class="dd model"${open === "model" ? " data-open" : ""}>${modelBtn}${open === "model" ? modelPop(v) : ""}</div><span class="sep"></span>`
       + `<div class="tools">${icon("chat", t("topbar.chat"), ICO.chat, `data-act="chat" aria-expanded="${chatOpen}" aria-controls="chat"`)}${menu("share", t("topbar.share"), ICO.share, sharePop)}`
       + (restart ? icon("restart", t("topbar.restart"), ICO.restart, 'data-act="config" aria-haspopup="dialog"', Date.now() - restart < 500 ? " rs in" : " rs") : "")
-      + `${icon("config", t("cfg.title"), ICO.cog, 'data-act="config" aria-haspopup="dialog"')}${menu("more", t("topbar.menu"), ICO.dots, morePop)}</div>`;
+      + `${icon("config", t("cfg.title"), ICO.cog, 'data-act="config" aria-haspopup="dialog"')}`
+      + `${icon("theme", "Switch Light / Dark theme", ICO.theme, 'data-act="theme"')}`
+      + `${menu("more", t("topbar.menu"), ICO.dots, morePop)}</div>`;
   }
 
   function render() {
@@ -343,6 +357,16 @@ const BTBar = (function () {
     else if (a === "buddy") { BTBuddy.hide(!BTBuddy.hidden()); open = null; render(); }
     else if (a === "chat") { open = null; render(); BTChat.toggle(); }
     else if (a === "config") { open = null; render(); BTConfig.open(); }
+    else if (a === "theme") {
+      if (typeof document !== "undefined" && document.documentElement) {
+        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem("nest.monitor.theme", next); } catch (_) { /* ignore */ }
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+          window.dispatchEvent(new Event("nest-theme-change"));
+        }
+      }
+    }
     else if (a === "best") { const d = shareData(); if (d) { open = null; render(); BTShare.open(d); } }
     else if (a === "bench") { open = null; render(); BTBench.open(rig); }
   }

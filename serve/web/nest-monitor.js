@@ -237,6 +237,11 @@
     $("nm-chat-model").textContent = `${modelName} · ${fmtCtx(maxCtx)} context`;
     const verStr = build.version ? `Nest-LLM v${build.version}` : "Nest-LLM";
     $("nm-model-sub").textContent = `${fmtCtx(maxCtx)} context · ${verStr}`;
+    const verEl = $("nm-ver");
+    if (verEl) {
+      verEl.textContent = build.version ? `v${build.version}` : "";
+      verEl.hidden = !build.version;
+    }
 
     const decAvg = decRates.length ? decRates.reduce((a, b) => a + b, 0) / decRates.length : null;
     const preAvg = reqPrefills.length ? reqPrefills.reduce((a, b) => a + b, 0) / reqPrefills.length : null;
@@ -659,18 +664,29 @@
   }
 
   /* ---- Wire UI Events ---- */
-  document.querySelectorAll(".nm-tab").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const tab = btn.dataset.tab;
-      document.querySelectorAll(".nm-tab").forEach(b => {
-        const on = b.dataset.tab === tab;
-        b.classList.toggle("active", on);
-        if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-      });
-      ["monitor", "chat", "about"].forEach(id => { $(`tab-${id}`).hidden = id !== tab; });
-      document.title = `Nest — ${tab.charAt(0).toUpperCase() + tab.slice(1)}`;
+  function setTab(tab, updateHash) {
+    if (!["monitor", "chat", "about"].includes(tab)) tab = "monitor";
+    document.querySelectorAll("button.nm-tab[data-tab]").forEach(b => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("active", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
+    ["monitor", "chat", "about"].forEach(id => { $(`tab-${id}`).hidden = id !== tab; });
+    document.title = `Nest — ${tab.charAt(0).toUpperCase() + tab.slice(1)}`;
+    if (updateHash) {
+      const target = tab === "monitor" ? location.pathname + location.search : `#${tab}`;
+      try { history.replaceState(null, "", target); } catch (_) { /* ignore */ }
+    }
+  }
+  document.querySelectorAll("button.nm-tab[data-tab]").forEach(btn => {
+    btn.addEventListener("click", () => setTab(btn.dataset.tab, true));
   });
+  const tabFromHash = () => {
+    const h = (location.hash || "").replace(/^#/, "").toLowerCase();
+    return ["monitor", "chat", "about"].includes(h) ? h : "monitor";
+  };
+  window.addEventListener("hashchange", () => setTab(tabFromHash(), false));
+  if (location.hash) setTab(tabFromHash(), false);
 
   $("nm-theme-btn").addEventListener("click", () => {
     const cur = document.documentElement.dataset.theme === "dark" ? "light" : "dark";

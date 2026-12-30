@@ -18,7 +18,7 @@ const ahead = (o, k) => o == null ? undefined : o[k];
 let gid = 0;
 // a hardware chart: filled line between lo and hi; `limit` draws a dashed line at the top
 function sbChart(a, lo, hi, accent, limit) {
-  const id = `sbg${++gid}`, tint = accent ? "255,122,61" : "154,164,173";
+  const id = `sbg${++gid}`, tint = accent ? "25,135,84" : "122,128,123";
   const segs = lines(a, v => clamp(100 - (v - lo) / (hi - lo) * 100, 1, 99));
   return `<div class="sb-ch"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">`
     + `<stop offset="0" stop-color="rgba(${tint},.16)"/><stop offset="1" stop-color="rgba(${tint},.02)"/></linearGradient></defs>${baseLine}`
@@ -98,7 +98,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   fig($("#dec-v"), num(dec) ? dec.toFixed(1) : null, "tok/s");
   $("#dec-v").classList.toggle("idle", !liveDec);
   $("#dec-v").style.color = liveDec ? heatAt(Math.max(.56, clamp(dec / heatTop(best.decode && best.decode.tok_s, dec), 0, 1))) : "";
-  heroChart($("#dec-chart"), tail(hist.tok_s), liveDec ? "var(--accent)" : "var(--fg-2)", liveDec ? "rgba(255,122,61,.14)" : "rgba(154,164,173,.08)", dec);
+  heroChart($("#dec-chart"), tail(hist.tok_s), liveDec ? "var(--accent-bright)" : "var(--accent)", liveDec ? "rgba(25,135,84,.16)" : "rgba(25,135,84,.10)", dec);
   hoverChart($("#dec-chart"), tail(hist.tok_s));
   const bd = best.decode, bp = bestRead(best, reqs), conv = M.conversation;
   const act = slots.filter(x => x.is_processing).length;
@@ -116,7 +116,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   $("#pre-v").classList.toggle("idle", !livePre);
   $("#pre-v").style.color = livePre ? heatAt(Math.max(.56, clamp(pre / heatTop(bp && bp.tok_s, pre), 0, 1))) : "";
   const pa = tail(hist.prefill_tok_s_mean).map(v => v > 0 ? v : v === 0 ? 0 : null);
-  heroChart($("#pre-chart"), pa, livePre ? "var(--accent)" : "var(--fg-2)", "rgba(154,164,173,.08)", pre);
+  heroChart($("#pre-chart"), pa, livePre ? "var(--accent-bright)" : "var(--fg-2)", livePre ? "rgba(25,135,84,.15)" : "rgba(122,128,123,.09)", pre);
   hoverChart($("#pre-chart"), pa);
   const lp = r && num(r.prompt_tokens) ? { tokens: fmt(r.prompt_tokens), seconds: num(r.prompt_ms) ? (r.prompt_ms / 1000).toFixed(2) : null } : null;
   const hit = r && r.prompt_tokens > 0 && num(r.reused) ? Math.round(r.reused / r.prompt_tokens * 100) : null;
@@ -583,7 +583,9 @@ function drawHw(hw, st, hist, eng) {
    middle one ember. Canvas at 8 frames a second, skipped while the tab is hidden and stopped when a model loads;
    prefers-reduced-motion draws one still frame. ---- */
 const SS = { on: false, timer: 0, cells: [], hot: [], mark: [], W: 0, H: 0, R: 19, t0: 0 };
-const STONE = [[26, 32, 37], [34, 42, 49], [40, 49, 58], [44, 53, 62], [31, 38, 44]];
+const STONE_DARK = [[24, 30, 27], [30, 38, 34], [36, 45, 40], [40, 50, 44], [27, 34, 31]];
+const STONE_LIGHT = [[230, 234, 229], [223, 228, 222], [216, 222, 215], [210, 217, 209], [226, 231, 225]];
+const isLightTheme = () => typeof document !== "undefined" && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme === "light";
 const mix = (a, b, f) => a.map((x, k) => Math.round(x + (b[k] - x) * f));
 function saverLayout() {
   const c = $("#ss"), r = c.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
@@ -592,7 +594,7 @@ function saverLayout() {
   const R = SS.R, w = R * Math.sqrt(3), sy = R * 1.5;
   SS.cells = [];
   for (let y = 0, row = 0; y < SS.H + R; y += sy, row++)
-    for (let x = row % 2 ? w / 2 : 0; x < SS.W + w; x += w) SS.cells.push({ x, y, base: STONE[(row * 7 + Math.round(x / w) * 13) % STONE.length] });
+    for (let x = row % 2 ? w / 2 : 0; x < SS.W + w; x += w) SS.cells.push({ x, y, idx: (row * 7 + Math.round(x / w) * 13) % STONE_DARK.length });
   if (!SS.cells.length) return;
   // the mark: the cell nearest the centre and its six neighbours
   const near = (px, py) => SS.cells.reduce((b, c, i) => Math.hypot(c.x - px, c.y - py) < Math.hypot(SS.cells[b].x - px, SS.cells[b].y - py) ? i : b, 0);
@@ -607,6 +609,13 @@ function hexPath(g, x, y, R) {
 function saverFrame(still) {
   const g = $("#ss").getContext("2d"), t = (performance.now() - SS.t0) / 1000;
   g.clearRect(0, 0, SS.W, SS.H);
+  const light = isLightTheme();
+  const palette = light ? STONE_LIGHT : STONE_DARK;
+  const bandCol = light ? [180, 206, 189] : [78, 108, 92];
+  const markCol = light ? [168, 198, 179] : [58, 86, 70];
+  const midEm = light ? [25, 135, 84] : [73, 168, 112];
+  const deepEm = light ? [37, 78, 53] : [25, 135, 84];
+  const hotEm = light ? [20, 92, 58] : [132, 214, 164];
   // the light band: along the diagonal, one crossing every 40 s
   const span = SS.W + SS.H, pos = still ? span * .35 : ((t / 40 + .3) % 1) * (span + 600) - 300;
   if (!still && SS.cells.length && Math.random() < .08 && SS.hot.length < 5) {
@@ -617,11 +626,11 @@ function saverFrame(still) {
   const heat = new Map(SS.hot.map(h => [h.i, 1 - (t - h.t) / 9]));
   SS.cells.forEach((c, i) => {
     const d = (c.x + c.y) - pos, band = Math.exp(-(d * d) / (2 * 200 * 200));
-    let col = mix(c.base, [92, 104, 116], band * .7);
-    if (SS.mark.includes(i)) col = mix(col, [70, 82, 94], .75);
+    let col = mix(palette[c.idx], bandCol, band * .7);
+    if (SS.mark.includes(i)) col = mix(col, markCol, .75);
     const h = heat.get(i);
-    if (h != null) col = h > .7 ? mix([242, 102, 43], [255, 181, 71], (h - .7) / .3) : mix(col, h > .35 ? [242, 102, 43] : [184, 64, 26], Math.min(1, h / .35));
-    if (i === SS.mark[0]) col = [242, 102, 43];
+    if (h != null) col = h > .7 ? mix(midEm, hotEm, (h - .7) / .3) : mix(col, h > .35 ? midEm : deepEm, Math.min(1, h / .35));
+    if (i === SS.mark[0]) col = midEm;
     hexPath(g, c.x, c.y, SS.R); g.fillStyle = `rgb(${col})`; g.fill();
   });
 }
@@ -641,6 +650,7 @@ function saver(on) {
   saverLoop();
 }
 new ResizeObserver(() => { if (SS.on) { saverLayout(); saverFrame(true); } }).observe($(".hero"));
+window.addEventListener("nest-theme-change", () => { if (SS.on) saverFrame(true); if (M) draw(); });
 
 /* ---- the whole page ---- */
 // one draw per burst: the state stream and the engine's log lines land close together, and a log line mid-second
@@ -763,7 +773,7 @@ function openSupport() {
     d = document.createElement("dialog"); d.id = "support-dlg"; d.className = "price";
     const out = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 5 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     const link = (href, name, note) => `<a class="support-link" href="${href}" target="_blank" rel="noopener noreferrer"><b>${name}</b><span data-i18n="${note}"></span>${out}</a>`;
-    d.innerHTML = `<form method="dialog"><div class="price-head"><h3 data-i18n="support.title"></h3><p><span data-i18n="support.ledeFree"></span> <span data-i18n="support.ledeSponsorship"></span></p></div><div class="support-links">${link("https://github.com/sponsors/jesdga95", "GitHub Sponsors", "support.monthlyOrOneTime")}${link("https://ko-fi.com/jesdga", "Ko-fi", "support.monthlyOrOneTime")}${link("https://paypal.me/jesdga", "PayPal", "support.oneTime")}</div><p class="support-alt"><span data-i18n="support.altBefore"></span> <a href="https://github.com/jesdga95/basalt/blob/main/docs/community.md" target="_blank" rel="noopener noreferrer" data-i18n="support.altLinkText"></a> <span data-i18n="support.altAfter"></span></p><div class="price-foot"><span class="grow"></span><button type="submit" class="price-ghost" data-i18n="support.close"></button></div></form>`;
+    d.innerHTML = `<form method="dialog"><div class="price-head"><h3 data-i18n="support.title"></h3><p><span data-i18n="support.ledeFree"></span> <span data-i18n="support.ledeSponsorship"></span></p></div><div class="support-links">${link("https://github.com/ouroborosofficial/Nest-LLM", "Nest-LLM on GitHub", "support.altLinkText")}${link("https://github.com/sponsors/jesdga95", "Upstream Basalt · GitHub Sponsors", "support.monthlyOrOneTime")}${link("https://ko-fi.com/jesdga", "Upstream Basalt · Ko-fi", "support.monthlyOrOneTime")}</div><p class="support-alt"><span data-i18n="support.altBefore"></span> <a href="https://github.com/ouroborosofficial/Nest-LLM" target="_blank" rel="noopener noreferrer" data-i18n="support.altLinkText"></a> <span data-i18n="support.altAfter"></span></p><div class="price-foot"><span class="grow"></span><button type="submit" class="price-ghost" data-i18n="support.close"></button></div></form>`;
     BTI18N.apply(d);
     document.body.append(d);
     d.onclick = e => { if (e.target === d) d.close(); };
