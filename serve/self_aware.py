@@ -320,7 +320,7 @@ def build_local_system_prompt(svc) -> str:
 def inject_local_system_prompt(messages, svc):
     """Attach the Nest-LLM local-runtime notice once per request without mutating caller lists/dicts."""
     extra = build_local_system_prompt(svc)
-    if not extra or not isinstance(messages, list):
+    if not extra or not isinstance(messages, list) or not messages:
         return messages
     marker = extra.splitlines()[0].strip()
     for m in messages:

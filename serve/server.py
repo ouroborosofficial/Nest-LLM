@@ -730,7 +730,7 @@ def main() -> int:
     page_host, page_port = (web_host, a.web_port) if split else (a.host, a.port)
     here, page = url_host(a.host), f"http://{url_host(page_host)}:{page_port}/"
     # the one place the addresses and the APIs are printed: the server listens before the models are checked
-    print(tagged("ready", f"http://{here}:{a.port}/v1  openai+anthropic  stats {page}"
+    print(tagged("ready", f"http://{here}:{a.port}/v1  openai+anthropic  monitor {page}monitor  stats {page}"
                  + (" api-key=on" if shared.api_key else "") + (f" listen-fd={a.listen_fd}" if listen else "")), flush=True)
     # reachable from other devices: print the addresses
     listeners = [(a.host, a.port, "/v1")] + ([(web_host, a.web_port, "/")] if split else [])
@@ -877,7 +877,7 @@ def main() -> int:
                 s.on_loaded()
         # A fast engine can finish while the registration thread prepares the tokenizer.
         if a.open:
-            open_when_ready(router.front, page, now=bool(a.mock_engine or a.lazy))
+            open_when_ready(router.front, page + "monitor", now=bool(a.mock_engine or a.lazy))
         if not a.mock_engine and not a.lazy and first is not None:
             if multi or first in router.pools:
                 router.preload(first)                   # the first entry; a failed load leaves the others servable

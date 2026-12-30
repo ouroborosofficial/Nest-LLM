@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nest — Monitor</title>
+<link rel="icon" href="web/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="web/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="web/apple-touch-icon.png" sizes="180x180">
+<link rel="preload" href="fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/geist-mono-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="web/nest-monitor.css">
+<script>
+(function () {
+  try {
+    var saved = localStorage.getItem("nest.monitor.theme");
+    if (saved === "dark" || saved === "light") document.documentElement.dataset.theme = saved;
+    else document.documentElement.dataset.theme = "light";
+  } catch (_) {
+    document.documentElement.dataset.theme = "light";
+  }
+})();
+</script>
+<script defer src="web/logs.js"></script>
+<script defer src="web/nest-monitor.js"></script>
+</head>
+<body>
+  <header class="nm-top">
+    <div class="nm-top-in">
+      <div class="nm-left">
+        <a class="nm-brand" href="monitor" aria-label="Nest Monitor">
+          <img class="nm-logo nm-logo-light" src="web/nest-logo-light.png" alt="Nest">
+          <img class="nm-logo nm-logo-dark" src="web/nest-logo-dark.png" alt="Nest">
+        </a>
+        <nav class="nm-nav" aria-label="Primary">
+          <button type="button" class="nm-tab" data-tab="chat">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.2c-1.3 0-2.6-.3-3.7-.9L3 20.5l1.5-4.3A8 8 0 0 1 3.5 11.5 8.4 8.4 0 0 1 12.2 3.3 8.4 8.4 0 0 1 21 11.5Z"/></svg>
+            <span>Chat</span>
+          </button>
+          <button type="button" class="nm-tab active" data-tab="monitor" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6.5 14 9.5 10.5 12.5 13 15.5 8.5 17.5 11"/></svg>
+            <span>Monitor</span>
+          </button>
+          <button type="button" class="nm-tab" data-tab="about">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8h.01"/></svg>
+            <span>About</span>
+          </button>
+          <span class="nm-nav-sep" aria-hidden="true"></span>
+          <a class="nm-ext" href="./" title="Open deep slot &amp; expert map console">Console</a>
+          <a class="nm-ext" href="api-monitor" title="Open API request inspector">Requests</a>
+        </nav>
+      </div>
+
+      <div class="nm-right">
+        <div class="nm-live-pill" id="nm-live-pill" data-state="idle">
+          <span class="nm-dot" aria-hidden="true"></span>
+          <span id="nm-live-text">Connecting…</span>
+        </div>
+        <button type="button" class="nm-icon-btn" id="nm-theme-btn" title="Switch Light / Dark theme" aria-label="Switch theme">
+          <svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2 12h2.5M19.5 12H22M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+          <svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.4A8.5 8.5 0 1 1 9.6 3.6a6.8 6.8 0 0 0 10.8 10.8Z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="nm-auth" id="nm-auth" hidden>
+    <form class="nm-auth-card" id="nm-auth-form" autocomplete="off">
+      <h2>API key required</h2>
+      <p>This Nest server was started with <code>--api-key</code>. Enter your key to connect the live monitor stream.</p>
+      <div class="nm-auth-row">
+        <input type="password" id="nm-auth-key" placeholder="Bearer token / API key" autocomplete="off" spellcheck="false">
+        <button type="submit" class="nm-btn primary">Connect</button>
+      </div>
+      <div class="nm-auth-err" id="nm-auth-err"></div>
+    </form>
+  </div>
+
+  <!-- ===================== MONITOR VIEW ===================== -->
+  <main class="nm-wrap" id="tab-monitor">
+    <div class="nm-head">
+      <h1>Monitor</h1>
+      <div class="nm-head-actions">
+        <button type="button" class="nm-btn" id="nm-share-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.8 8.2 12 4l4.2 4.2M4.5 13v5.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V13"/></svg>
+          <span id="nm-share-label">Share snapshot</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="nm-progress-wrap">
+      <div class="nm-progress-meta">
+        <span class="nm-phase" id="nm-phase">Idle</span>
+        <span class="nm-phase-right mono" id="nm-phase-right">Waiting for requests</span>
+      </div>
+      <div class="nm-progress-track">
+        <div class="nm-progress-fill" id="nm-progress-fill" style="width:0%"></div>
+      </div>
+    </div>
+
+    <!-- Row 1: Speed + Model -->
+    <section class="nm-row-top">
+      <article class="nm-card nm-speed-card">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13l4-4M4.9 18.5a9.5 9.5 0 1 1 14.2 0"/><circle cx="12" cy="14" r="1.5"/></svg>
+          <span>Speed</span>
+        </div>
+        <div class="nm-speed-cols">
+          <div class="nm-speed-col">
+            <div class="nm-sub-k">Decode now</div>
+            <div class="nm-hero-val"><span id="nm-dec-now">—</span><span class="nm-unit">t/s</span></div>
+            <div class="nm-meta-line mono" id="nm-dec-minmax">min — · max —</div>
+            <div class="nm-spark-lg" id="nm-spark-dec"></div>
+          </div>
+          <div class="nm-speed-col">
+            <div class="nm-sub-k">Prefill this request</div>
+            <div class="nm-hero-val"><span id="nm-pre-now">—</span><span class="nm-unit">t/s</span></div>
+            <div class="nm-meta-line mono" id="nm-pre-minmax">min — · max —</div>
+            <div class="nm-spark-lg" id="nm-spark-pre"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="nm-card nm-model-card">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8h.01"/></svg>
+          <span>Model</span>
+        </div>
+        <div class="nm-model-name" id="nm-model-name">—</div>
+        <div class="nm-model-sub mono" id="nm-model-sub">Connecting…</div>
+        <dl class="nm-kv" id="nm-model-kv">
+          <div><dt>Decode avg</dt><dd class="mono" id="nm-kv-dec">—</dd></div>
+          <div><dt>Prefill avg</dt><dd class="mono" id="nm-kv-pre">—</dd></div>
+          <div><dt>Per request</dt><dd class="mono" id="nm-kv-req">—</dd></div>
+          <div><dt>Prompt reused</dt><dd class="mono" id="nm-kv-reuse">—</dd></div>
+          <div><dt>Experts in VRAM</dt><dd class="mono" id="nm-kv-exp">—</dd></div>
+          <div><dt>Since</dt><dd class="mono" id="nm-kv-since">—</dd></div>
+        </dl>
+      </article>
+    </section>
+
+    <!-- Row 2 & 3: 4x2 Hardware Telemetry Grid -->
+    <section class="nm-hw-grid">
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="9.5" cy="12" r="2.2"/><path d="M15 10h2.5M15 14h2.5"/></svg>
+          <span>GPU load</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-gpu-util">—</span><span class="nm-unit">%</span></div>
+        <div class="nm-stat-sub" id="nm-gpu-name">—</div>
+        <div class="nm-spark" id="nm-spark-gpu"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3ZM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></svg>
+          <span>VRAM</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-vram-used">—</span><span class="nm-unit" id="nm-vram-tot">/ — GB</span></div>
+        <div class="nm-stat-sub" id="nm-vram-sub">—</div>
+        <div class="nm-spark" id="nm-spark-vram"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0Z"/></svg>
+          <span>GPU temp</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-temp-now">—</span><span class="nm-unit">°C</span></div>
+        <div class="nm-stat-sub mono" id="nm-temp-avg">avg —</div>
+        <div class="nm-spark" id="nm-spark-temp"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H12L11 22l8.5-11.5H12L13 2Z"/></svg>
+          <span>Power</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-pwr-now">—</span><span class="nm-unit">W</span></div>
+        <div class="nm-stat-sub mono" id="nm-pwr-sub">—</div>
+        <div class="nm-spark" id="nm-spark-pwr"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5 14.5 9.5M7 17a4 4 0 0 1 0-5.6l2.3-2.3a4 4 0 0 1 5.6 0M17 7a4 4 0 0 1 0 5.6l-2.3 2.3a4 4 0 0 1-5.6 0"/></svg>
+          <span>PCIe</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-pcie-gen">—</span><span class="nm-unit" id="nm-pcie-lanes"></span></div>
+        <div class="nm-stat-sub mono" id="nm-pcie-sub">—</div>
+        <div class="nm-spark" id="nm-spark-pcie"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
+          <span>CPU</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-cpu-now">—</span><span class="nm-unit">%</span></div>
+        <div class="nm-stat-sub" id="nm-cpu-sub">—</div>
+        <div class="nm-spark" id="nm-spark-cpu"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 14h18M7 16h.01M10 16h.01"/></svg>
+          <span>Disk read</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-disk-now">—</span><span class="nm-unit">MB/s</span></div>
+        <div class="nm-stat-sub mono" id="nm-disk-sub">NVMe / Engram I/O</div>
+        <div class="nm-spark" id="nm-spark-disk"></div>
+      </article>
+
+      <article class="nm-card nm-hw">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 17v3M12 17v3M17 17v3M7 11h2M11 11h2M15 11h2"/></svg>
+          <span>System RAM</span>
+        </div>
+        <div class="nm-stat-val"><span id="nm-ram-used">—</span><span class="nm-unit" id="nm-ram-tot">/ — GB</span></div>
+        <div class="nm-stat-sub mono" id="nm-ram-sub">—</div>
+        <div class="nm-spark" id="nm-spark-ram"></div>
+      </article>
+    </section>
+
+    <!-- Row 4: Context Fill + Recent Requests -->
+    <section class="nm-row-bot">
+      <article class="nm-card nm-ctx-card">
+        <h2 class="nm-card-h">Context fill</h2>
+        <div class="nm-donut-box" id="nm-donut"></div>
+        <dl class="nm-ctx-legend">
+          <div><dt><i class="sw sw-cached"></i>Cached</dt><dd class="mono" id="nm-ctx-cached">0</dd></div>
+          <div><dt><i class="sw sw-read"></i>Reading</dt><dd class="mono" id="nm-ctx-read">0</dd></div>
+          <div><dt><i class="sw sw-ans"></i>Answer</dt><dd class="mono" id="nm-ctx-ans">0</dd></div>
+          <div><dt><i class="sw sw-free"></i>Free</dt><dd class="mono" id="nm-ctx-free">—</dd></div>
+        </dl>
+
+        <div class="nm-meters">
+          <div class="nm-meter">
+            <div class="nm-meter-hd"><span>Experts in VRAM</span><span class="mono" id="nm-m-exp-val">—</span></div>
+            <div class="nm-meter-bar"><i id="nm-m-exp-bar" style="width:0%"></i></div>
+          </div>
+          <div class="nm-meter">
+            <div class="nm-meter-hd"><span>System RAM</span><span class="mono" id="nm-m-ram-val">—</span></div>
+            <div class="nm-meter-bar"><i id="nm-m-ram-bar" style="width:0%"></i></div>
+          </div>
+          <div class="nm-meter">
+            <div class="nm-meter-hd"><span>GPU temperature</span><span class="mono" id="nm-m-temp-val">—</span></div>
+            <div class="nm-meter-bar warm"><i id="nm-m-temp-bar" style="width:0%"></i></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="nm-card nm-req-card">
+        <div class="nm-card-k">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Recent requests</span>
+        </div>
+        <div class="nm-table-wrap">
+          <table class="nm-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Status</th>
+                <th class="r">Prompt</th>
+                <th class="r">Reused</th>
+                <th class="r">Output</th>
+                <th class="r">Prefill t/s</th>
+                <th class="r">Decode t/s</th>
+                <th class="r">VRAM hit</th>
+                <th class="r">Duration</th>
+              </tr>
+            </thead>
+            <tbody id="nm-req-body">
+              <tr><td colspan="9" class="nm-empty">No requests recorded in this session yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="nm-req-foot" id="nm-req-summary">Waiting for completed requests…</div>
+        <div class="nm-req-note">Live decode and prefill rates come straight from the Nest-LLM engine; chat totals include tool wait time when active.</div>
+      </article>
+    </section>
+  </main>
+
+  <!-- ===================== CHAT VIEW ===================== -->
+  <main class="nm-wrap nm-chat-wrap" id="tab-chat" hidden>
+    <div class="nm-head">
+      <div>
+        <h1>Chat</h1>
+        <div class="nm-chat-sub mono" id="nm-chat-model">—</div>
+      </div>
+      <div class="nm-head-actions">
+        <button type="button" class="nm-btn" id="nm-chat-clear">Clear conversation</button>
+      </div>
+    </div>
+    <section class="nm-card nm-chat-box">
+      <div class="nm-chat-log" id="nm-chat-log">
+        <div class="nm-chat-empty">Send a prompt to test your local Nest-LLM model live while watching Monitor telemetry.</div>
+      </div>
+      <form class="nm-chat-form" id="nm-chat-form">
+        <textarea id="nm-chat-input" rows="2" placeholder="Ask anything… (Enter to send, Shift+Enter for newline)"></textarea>
+        <div class="nm-chat-btns">
+          <button type="button" class="nm-btn" id="nm-chat-stop" hidden>Stop</button>
+          <button type="submit" class="nm-btn primary" id="nm-chat-send">Send</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <!-- ===================== ABOUT / CONTROLS VIEW ===================== -->
+  <main class="nm-wrap" id="tab-about" hidden>
+    <div class="nm-head">
+      <h1>About Nest-LLM</h1>
+      <div class="nm-head-actions">
+        <a class="nm-btn" href="https://github.com/ouroborosofficial/Nest-LLM" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </div>
+    <section class="nm-about-grid">
+      <article class="nm-card">
+        <h2 class="nm-card-h">Runtime &amp; Hardware</h2>
+        <dl class="nm-kv" id="nm-about-hw">
+          <div><dt>Engine</dt><dd class="mono" id="nm-ab-eng">—</dd></div>
+          <div><dt>Served Model</dt><dd class="mono" id="nm-ab-model">—</dd></div>
+          <div><dt>Context Window</dt><dd class="mono" id="nm-ab-ctx">—</dd></div>
+          <div><dt>GPU</dt><dd class="mono" id="nm-ab-gpu">—</dd></div>
+          <div><dt>Driver / CUDA</dt><dd class="mono" id="nm-ab-cuda">—</dd></div>
+          <div><dt>CPU / RAM</dt><dd class="mono" id="nm-ab-cpu">—</dd></div>
+          <div><dt>API Endpoints</dt><dd class="mono" id="nm-ab-api">—</dd></div>
+        </dl>
+      </article>
+
+      <article class="nm-card">
+        <h2 class="nm-card-h">GPU &amp; Cache Controls</h2>
+        <p class="nm-about-p">Yield GPU VRAM cleanly for other workloads or clear the conversation KV cache without restarting the server. Models automatically reload on the next API request when unloaded.</p>
+        <div class="nm-ctrl-row">
+          <button type="button" class="nm-btn" id="nm-ctrl-unload">Unload GPU</button>
+          <button type="button" class="nm-btn primary" id="nm-ctrl-load">Load Model</button>
+          <button type="button" class="nm-btn" id="nm-ctrl-cache">Clear KV Cache</button>
+        </div>
+        <div class="nm-ctrl-msg mono" id="nm-ctrl-msg"></div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>
