@@ -1,0 +1,289 @@
+{
+  "model_ref": "hy4.1-flash",
+  "quant_label": "Ouroboros Hy4.1-flash 64GB STQ-2.25",
+  "hardware": {
+    "timestamp_utc": "2026-12-30 00:25:14 UTC",
+    "os": "Windows 11 (AMD64)",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 5080",
+        "vram_mib": 16303,
+        "driver": "621.40",
+        "power_limit_w": 360.0
+      }
+    ],
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor (16C/32T)",
+    "ram_total_gib": 61.61,
+    "disks": [
+      {
+        "volumes": {
+          "D:": {
+            "size_gb": 930.59,
+            "fs": "NTFS",
+            "free_gb": 168.17
+          }
+        },
+        "model": "CT1000P1SSD8",
+        "firmware": "P3CR020",
+        "drive_letters": [
+          "D:"
+        ],
+        "bus_type": "NVMe",
+        "size_gb": 931.5,
+        "media_type": "SSD",
+        "disk_number": 1
+      },
+      {
+        "volumes": {
+          "C:": {
+            "size_gb": 1862.05,
+            "fs": "NTFS",
+            "free_gb": 109.45
+          }
+        },
+        "model": "GIGABYTE AG4732TB N",
+        "firmware": "EIFM51.3",
+        "drive_letters": [
+          "C:"
+        ],
+        "bus_type": "NVMe",
+        "size_gb": 1863,
+        "media_type": "SSD",
+        "disk_number": 0
+      }
+    ],
+    "pack_drive": {
+      "path": "D:\\hy41-work\\Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt",
+      "drive": "D:",
+      "file_size_gib": 50.29,
+      "ssd_model": "CT1000P1SSD8",
+      "bus_type": "NVMe",
+      "media_type": "SSD",
+      "disk_size_gb": 931.5
+    },
+    "engram_drive": {
+      "path": "C:\\models\\hy41-engram-e4m3.bin",
+      "drive": "C:",
+      "file_size_gib": 59.01,
+      "ssd_model": "GIGABYTE AG4732TB N",
+      "bus_type": "NVMe",
+      "media_type": "SSD",
+      "disk_size_gb": 1863
+    }
+  },
+  "kld": {
+    "raw_excerpt": "D:\\\\hy41-work\\\\Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt\",\"engine_info\":{\"batch_slots\":\"1\",\"commit\":\"62af63bab6-dirty\",\"context\":\"8192\",\"continuous\":\"1\",\"cpu_l3\":\"0-15;16-31\",\"engine\":\"0.12.0\",\"eos_ids\":\"120025\",\"expert_slots\":\"3526\",\"expert_slots_primary\":\"3526\",\"gpus\":\"0000:01:00.0\",\"kv\":\"fp16\",\"left\":\"1\",\"logit_bias\":\"120832\",\"lookup\":\"3\",\"media_cache\":\"1\",\"media_references\":\"1\",\"mtp_max\":\"0\",\"prefix_min\":\"0\",\"quant\":\"STQ_P1_N40\",\"ram_experts_mib\":\"40221\",\"slot0_solo\":\"1\",\"slot_cache\":\"1\",\"solo_any_slot\":\"1\",\"spec\":\"8\",\"spill_bytes\":\"0\",\"spill_experts\":\"0\",\"spill_total\":\"20992\",\"text_prompt\":\"1\"},\"peer_tier\":\"\",\"engine_args\":\"\",\"lossy\":[],\"summary\":[],\"results\":[],\"kld\":{\"ran\":true,\"error\":\"\",\"chunks\":100,\"rows\":25500,\"t\":1,\"ppl\":36.7959,\"ppl_err\":1.04181,\"base_ppl\":31.7396,\"kld_mean\":0.402972,\"kld_median\":0.069971,\"kld_p99\":5.60279,\"kld_max\":21.5122,\"top1_pct\":80.3961,\"prompt_ms_per_chunk\":1000.71,\"decode_ms_per_chunk\":5778.09,\"engine_args\":\"--model D:\\\\hy41-work\\\\Ouroboros-Hy4.1-flash-64GB-STQ-2.25.basalt --ple-io direct --vram-reserve-mib 32 --gpu 0 --max-context 8192 --ppl-base D:\\\\hy41-work\\\\kld\\\\hy41flash-bf16-base.kld --ppl-out D:\\\\hy41-work\\\\opt\\\\kld_stq225\\\\rows.tsv\"}}",
+    "top1_pct": 80.3961,
+    "mean_kld": 0.402972,
+    "median_kld": 0.069971,
+    "p99_kld": 5.60279,
+    "kld_max": 21.5122,
+    "ppl": 36.7959,
+    "ppl_err": 1.04181,
+    "base_ppl": 31.7396,
+    "chunks": 100,
+    "rows": 25500
+  },
+  "suites": [
+    {
+      "suite": "lcbv6",
+      "label": "LiveCodeBench v6",
+      "passed": 16,
+      "total": 20,
+      "score_pct": 80.0,
+      "ci95_lo": 58.4,
+      "ci95_hi": 91.93,
+      "bf16_ref_pct": 83.05,
+      "delta_vs_bf16_pp": -3.05,
+      "truncated": 4,
+      "errors": 0,
+      "avg_tok_s": 66.95,
+      "avg_out_tokens": 4292.9,
+      "elapsed_s": 1295.12,
+      "samples": [
+        {
+          "id": "abc387_b(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 397,
+          "elapsed_s": 24.951,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc387_f(hard)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 6622,
+          "elapsed_s": 102.428,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc387_a(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 325,
+          "elapsed_s": 5.53,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc387_c(medium)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 6581,
+          "elapsed_s": 92.199,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc388_d(medium)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 6320,
+          "elapsed_s": 91.798,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc388_b(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 607,
+          "elapsed_s": 9.769,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc388_g(hard)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 6560,
+          "elapsed_s": 93.982,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc388_c(medium)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 2726,
+          "elapsed_s": 40.234,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc388_a(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 286,
+          "elapsed_s": 4.95,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc388_f(hard)",
+          "passed": false,
+          "detail": "no_code_block",
+          "completion_tokens": 8192,
+          "elapsed_s": 124.405,
+          "finish_reason": "length",
+          "error": ""
+        },
+        {
+          "id": "abc388_e(hard)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 4979,
+          "elapsed_s": 71.215,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc389_d(medium)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 3905,
+          "elapsed_s": 51.482,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc389_b(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 655,
+          "elapsed_s": 10.558,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc389_a(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 260,
+          "elapsed_s": 4.763,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc389_g(hard)",
+          "passed": false,
+          "detail": "no_code_block",
+          "completion_tokens": 8192,
+          "elapsed_s": 128.65,
+          "finish_reason": "length",
+          "error": ""
+        },
+        {
+          "id": "abc389_f(hard)",
+          "passed": false,
+          "detail": "tc0_rc1:ush(((r0-1)>>i)) maybe.\n                                                               ^^^^^\nSyntaxError: invalid syntax",
+          "completion_tokens": 8192,
+          "elapsed_s": 124.506,
+          "finish_reason": "length",
+          "error": ""
+        },
+        {
+          "id": "abc389_e(hard)",
+          "passed": false,
+          "detail": "no_code_block",
+          "completion_tokens": 8192,
+          "elapsed_s": 120.627,
+          "finish_reason": "length",
+          "error": ""
+        },
+        {
+          "id": "abc390_e(hard)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 4396,
+          "elapsed_s": 65.551,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc390_g(hard)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 7106,
+          "elapsed_s": 94.231,
+          "finish_reason": "stop",
+          "error": ""
+        },
+        {
+          "id": "abc390_a(easy)",
+          "passed": true,
+          "detail": "15/15 tests",
+          "completion_tokens": 1366,
+          "elapsed_s": 20.601,
+          "finish_reason": "stop",
+          "error": ""
+        }
+      ]
+    }
+  ],
+  "notes": "LiveCodeBench v6 (test6.jsonl, 20 problems, public+private test execution, temp=0.0, max_tokens=8192) on RTX 5080 16GB + 64GB RAM (0% SSD expert spill)."
+}

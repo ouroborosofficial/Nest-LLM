@@ -64,6 +64,7 @@ Measured live against Nest-LLM `:8080` (`--ple-io direct --vram-reserve-mib 32`,
 |---|---:|---:|---:|---:|---:|---:|
 | **GPQA-Diamond** *(20 PhD STEM)* | **90.00%** (`18/20`) | `[69.9%, 97.2%]` | 92.76% | **-2.76 pp** *(97.0% retained)* | 0/20 | **65.1 tok/s** |
 | **AIME 2026** *(20 Olympiad math)* | **90.00%** (`18/20`) | `[69.9%, 97.2%]` | — | — | 0/20 | **70.6 tok/s** |
+| **LiveCodeBench v6** *(20 competitive coding, 15/15 tests)* | **80.00%** (`16/20`, `16/16` completed) | `[58.4%, 91.9%]` | 83.05% | **-3.05 pp** *(96.3% retained)* | 4/20 *(8192 cap)* | **67.0 tok/s** |
 
 ---
 
