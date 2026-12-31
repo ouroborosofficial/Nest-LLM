@@ -215,17 +215,21 @@
       : "min — · max —";
     $("nm-spark-dec").innerHTML = sparkSvg(decSeries, { large: true, floorMax: 20 });
 
+    const MIN_READ = 512; // matches topbar.js: ignore tiny cached follow-ups whose fixed turn overhead skews tok/s
+    const readNew = r => Math.max(0, (r.prompt_tokens || 0) - (r.reused || 0));
+    const realPrefillRate = r => {
+      const rd = readNew(r);
+      return r.prompt_ms > 0 && rd >= MIN_READ ? rd / (r.prompt_ms / 1000) : null;
+    };
     const preSeries = (hist.prefill_tok_s_mean || []).map(v => (isNum(v) && v > 0 ? v : 0));
-    const reqPrefills = reqs.map(r => {
-      const rd = (r.prompt_tokens || 0) - (r.reused || 0);
-      return r.prompt_ms > 0 && rd > 0 ? rd / (r.prompt_ms / 1000) : null;
-    }).filter(v => isNum(v) && v > 0);
+    const reqPrefills = reqs.map(realPrefillRate).filter(v => isNum(v) && v > 0);
+    const bestPre = S.best && S.best.prefill && isNum(S.best.prefill.tok_s) ? S.best.prefill.tok_s : null;
+    const preBusy = (hist.prefill_tok_s_mean || []).filter(v => isNum(v) && v > 0);
     const preNow = st === "reading" && isNum(live.prefill_tok_s_mean) && live.prefill_tok_s_mean > 0
       ? live.prefill_tok_s_mean
-      : (reqPrefills.length ? reqPrefills[0] : null);
+      : (reqPrefills.length ? reqPrefills[0] : (preBusy.length ? preBusy[preBusy.length - 1] : bestPre));
     $("nm-pre-now").textContent = isNum(preNow) ? fmtInt(preNow) : "—";
-    const preBusy = (hist.prefill_tok_s_mean || []).filter(v => isNum(v) && v > 0);
-    const prePool = reqPrefills.length ? reqPrefills : preBusy;
+    const prePool = reqPrefills.length ? reqPrefills : (preBusy.length ? preBusy : (isNum(bestPre) ? [bestPre] : []));
     $("nm-pre-minmax").textContent = prePool.length
       ? `min ${fmtInt(Math.min(...prePool))} · max ${fmtInt(Math.max(...prePool))}`
       : "min — · max —";
@@ -249,9 +253,12 @@
     $("nm-kv-pre").textContent = isNum(preAvg) ? `${fmtInt(preAvg)} t/s` : "—";
 
     const reqCount = totals.requests || reqs.length || 0;
-    const totIn = isNum(totals.prompt_tokens) ? totals.prompt_tokens : reqs.reduce((a, r) => a + (r.prompt_tokens || 0), 0);
-    const totOut = isNum(totals.output_tokens) ? totals.output_tokens : reqs.reduce((a, r) => a + (r.output_tokens || 0), 0);
-    const totCache = isNum(totals.cached_tokens) ? totals.cached_tokens : reqs.reduce((a, r) => a + (r.reused || 0), 0);
+    const totIn = isNum(totals.prompt) ? totals.prompt
+      : (isNum(totals.prompt_tokens) ? totals.prompt_tokens : reqs.reduce((a, r) => a + (r.prompt_tokens || 0), 0));
+    const totOut = isNum(totals.written) ? totals.written
+      : (isNum(totals.output_tokens) ? totals.output_tokens : reqs.reduce((a, r) => a + (r.output_tokens || 0), 0));
+    const totCache = isNum(totals.reused) ? totals.reused
+      : (isNum(totals.cached_tokens) ? totals.cached_tokens : reqs.reduce((a, r) => a + (r.reused || 0), 0));
     $("nm-kv-req").textContent = reqCount > 0 ? `${fmtInt(totIn / reqCount)} in · ${fmtDec(totOut / reqCount, 1)} out` : "—";
     $("nm-kv-reuse").textContent = totIn > 0 ? `${Math.round((totCache / totIn) * 100)}%` : "0%";
 
@@ -385,8 +392,9 @@
       });
     }
     for (const r of reqs.slice(0, 12)) {
-      const rd = (r.prompt_tokens || 0) - (r.reused || 0);
-      const pRate = r.prompt_ms > 0 && rd > 0 ? rd / (r.prompt_ms / 1000) : null;
+      const rd = readNew(r);
+      const pRate = realPrefillRate(r);
+      const pTip = !isNum(pRate) && rd > 0 ? `${fmtInt(rd)} new tokens (cached follow-up)` : "";
       const err = r.finish === "error";
       rows.push({
         time: r.time,
@@ -396,6 +404,7 @@
         reused: r.reused || 0,
         out: r.output_tokens,
         prefill: pRate,
+        prefillTip: pTip,
         decode: r.decode_tok_s,
         hit: isNum(r.hit_rate) ? `${(r.hit_rate * 100).toFixed(1)}%` : "—",
         dur: r.duration_s,
@@ -411,7 +420,7 @@
         + `<td class="r">${fmtInt(r.prompt)}</td>`
         + `<td class="r">${fmtInt(r.reused)}</td>`
         + `<td class="r">${fmtInt(r.out)}</td>`
-        + `<td class="r">${isNum(r.prefill) ? fmtInt(r.prefill) : "—"}</td>`
+        + `<td class="r"${r.prefillTip ? ` title="${esc(r.prefillTip)}"` : ""}>${isNum(r.prefill) ? fmtInt(r.prefill) : "—"}</td>`
         + `<td class="r">${isNum(r.decode) ? fmtDec(r.decode, 1) : "—"}</td>`
         + `<td class="r">${esc(r.hit)}</td>`
         + `<td class="r">${isNum(r.dur) ? `${r.dur.toFixed(1)} s` : "—"}</td>`
