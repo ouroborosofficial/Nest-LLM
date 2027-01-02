@@ -58,6 +58,31 @@ def test_safetensors_by_layer(tmp_path):
     np.testing.assert_allclose(change(steps(tmp_path / "e.gguf"), "blk.1.attn_output"), -Q @ np.diag([1, 2]) @ Q.T)
 
 
+def test_museglimmer_and_sandwich_norm_gains(tmp_path):
+    muse = {"arch": "museglimmer", "gguf_kv": {"museglimmer.block_count": 2}}
+    np.savez(tmp_path / "plain.npz", Q=Q, scales=np.float32([[0.5, 0], [0, 1.25]]))
+    assert edit_to_gguf.convert(tmp_path / "plain.npz", muse, tmp_path / "plain.gguf") == 2
+    got = steps(tmp_path / "plain.gguf")
+    assert GGUFFile(tmp_path / "plain.gguf").metadata["general.architecture"] == "museglimmer"
+    np.testing.assert_allclose(change(got, "blk.0.attn_output"), -0.5 * Q @ Q.T)
+    np.testing.assert_allclose(change(got, "blk.1.ffn_down"), -1.25 * Q @ Q.T)
+
+    rng = np.random.default_rng(7)
+    q_rot, _ = np.linalg.qr(rng.standard_normal((32, 2)))
+    q_rot = q_rot.astype(np.float32)
+    gains = rng.uniform(0.5, 2.5, size=(2, 2, 32))
+    scales = np.float32([[0.9, 1.1], [0.0, 1.4]])
+    np.savez(tmp_path / "g.npz", Q=q_rot, G=gains, comps=np.array(["attn", "mlp"]), scales=scales)
+    assert edit_to_gguf.convert(tmp_path / "g.npz", muse, tmp_path / "g.gguf") == 3
+    got_g = steps(tmp_path / "g.gguf")
+    assert {n.split(".output")[0] for n in got_g} == {"blk.0.attn_output", "blk.0.ffn_down", "blk.1.ffn_down"}
+    for layer, comp, tensor, s in ((0, 0, "blk.0.attn_output", 0.9), (0, 1, "blk.0.ffn_down", 1.1), (1, 1, "blk.1.ffn_down", 1.4)):
+        p, _ = np.linalg.qr(gains[layer, comp, :, None] * q_rot.astype(np.float64), mode="reduced")
+        p = p.astype(np.float32)
+        np.testing.assert_allclose(change(got_g, tensor), -s * p @ p.T, atol=1e-5)
+        assert not np.allclose(change(got_g, tensor), -s * q_rot @ q_rot.T, atol=1e-2)
+
+
 def test_refusals(tmp_path):
     np.savez(tmp_path / "skew.npz", Q=Q + 1, blocks=[0], kinds=["ffn"], scales=np.float32([1]))
     with pytest.raises(SystemExit, match="not orthonormal"):
@@ -67,3 +92,19 @@ def test_refusals(tmp_path):
         edit_to_gguf.convert(tmp_path / "far.npz", MISTRAL, tmp_path / "e.gguf")
     with pytest.raises(SystemExit, match="takes no such edit"):
         edit_to_gguf.convert(tmp_path / "far.npz", {"arch": "ernie55"}, tmp_path / "e.gguf")
+    muse = {"arch": "museglimmer", "gguf_kv": {"museglimmer.block_count": 2}}
+    gains = np.ones((2, 2, 32), dtype=np.float64)
+    np.savez(tmp_path / "bad_comps.npz", Q=Q, G=gains, comps=np.array(["mlp", "attn"]), scales=np.ones((2, 2), dtype=np.float32))
+    with pytest.raises(SystemExit, match="comps"):
+        edit_to_gguf.convert(tmp_path / "bad_comps.npz", muse, tmp_path / "e.gguf")
+    np.savez(tmp_path / "bad_g.npz", Q=Q, G=np.ones((2, 2, 16)), scales=np.ones((2, 2), dtype=np.float32))
+    with pytest.raises(SystemExit, match="G has shape"):
+        edit_to_gguf.convert(tmp_path / "bad_g.npz", muse, tmp_path / "e.gguf")
+    zero_g = gains.copy()
+    zero_g[0, 0, :] = 0.0
+    np.savez(tmp_path / "zero_g.npz", Q=Q, G=zero_g, scales=np.ones((2, 2), dtype=np.float32))
+    with pytest.raises(SystemExit, match="rank-deficient"):
+        edit_to_gguf.convert(tmp_path / "zero_g.npz", muse, tmp_path / "e.gguf")
+    np.savez(tmp_path / "skew_g.npz", Q=Q + 1, G=gains, scales=np.ones((2, 2), dtype=np.float32))
+    with pytest.raises(SystemExit, match="not orthonormal"):
+        edit_to_gguf.convert(tmp_path / "skew_g.npz", muse, tmp_path / "e.gguf")
