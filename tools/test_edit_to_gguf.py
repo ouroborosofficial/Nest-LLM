@@ -83,6 +83,41 @@ def test_museglimmer_and_sandwich_norm_gains(tmp_path):
         assert not np.allclose(change(got_g, tensor), -s * q_rot @ q_rot.T, atol=1e-2)
 
 
+def test_hy4flash_local_basis_and_three_components(tmp_path):
+    hy = {"arch": "hy4flash", "geometry": {"block_count": 3, "leading_dense_block_count": 1}}
+    rng = np.random.default_rng(11)
+    q_local = np.stack([np.linalg.qr(rng.standard_normal((32, 2)))[0] for _ in range(3)]).astype(np.float32)
+    gains = rng.uniform(0.5, 2.5, size=(3, 3, 32)).astype(np.float32)
+    scales = np.float32([[0.0, 0.4, 0.0], [0.8, 0.3, 1.1], [0.0, 0.5, 0.0]])
+    np.savez(tmp_path / "hy.npz", Q=q_local, G=gains, comps=np.array(["attn", "mlp", "rup"]), scales=scales)
+    assert edit_to_gguf.convert(tmp_path / "hy.npz", hy, tmp_path / "hy.gguf") == 5
+    got = steps(tmp_path / "hy.gguf")
+    assert GGUFFile(tmp_path / "hy.gguf").metadata["general.architecture"] == "hy4flash"
+    expected = (
+        (0, 1, "blk.0.ffn_down", 0.4),
+        (1, 0, "blk.1.attn_output", 0.8),
+        (1, 1, "blk.1.ffn_down_shexp", 0.3),
+        (1, 2, "blk.1.ffn_routed_up", 1.1),
+        (2, 1, "blk.2.ffn_down_shexp", 0.5),
+    )
+    assert {n.split(".output")[0] for n in got} == {t for _, _, t, _ in expected}
+    for layer, comp, tensor, s in expected:
+        p, _ = np.linalg.qr(gains[layer, comp, :, None] * q_local[layer].astype(np.float64), mode="reduced")
+        p = p.astype(np.float32)
+        np.testing.assert_allclose(change(got, tensor), -s * p @ p.T, atol=1e-5)
+
+    np.savez(tmp_path / "bad_rup.npz", Q=q_local, G=gains, comps=np.array(["attn", "mlp", "rup"]),
+             scales=np.float32([[0.0, 0.0, 0.5], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]))
+    with pytest.raises(SystemExit, match="has no 'rup' writer"):
+        edit_to_gguf.convert(tmp_path / "bad_rup.npz", hy, tmp_path / "e.gguf")
+
+    bad_q = q_local.copy()
+    bad_q[1] += 1.0
+    np.savez(tmp_path / "bad_q_local.npz", Q=bad_q, G=gains, comps=np.array(["attn", "mlp", "rup"]), scales=scales)
+    with pytest.raises(SystemExit, match="layer 1 directions are not orthonormal"):
+        edit_to_gguf.convert(tmp_path / "bad_q_local.npz", hy, tmp_path / "e.gguf")
+
+
 def test_refusals(tmp_path):
     np.savez(tmp_path / "skew.npz", Q=Q + 1, blocks=[0], kinds=["ffn"], scales=np.float32([1]))
     with pytest.raises(SystemExit, match="not orthonormal"):
