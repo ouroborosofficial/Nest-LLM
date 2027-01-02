@@ -10,9 +10,8 @@
 constexpr int kTmBT = 128, kTmBR = 256, kTmBK = 128;
 constexpr int kTmAct = 2 * kTmBT * kTmBK, kTmWgt = 2 * kTmBR * kTmBK;
 constexpr int kTmSmem = kTmAct + kTmWgt + 4 * 8;               // the stages, the ring's barriers
-constexpr int kTmMinRows = 512;                                // up to here the 128 x 128 tiles fill the card better
-constexpr int kTmHalf = 64, kTmFwht = 8;                       // epilogue: tokens at a time in shared memory, in a transform
-static_assert(kTmHalf * kTmBR * 4 + 2 * kTmFwht * kHad * 4 <= kTmAct + kTmWgt, "the epilogue must fit in the stages");
+constexpr int kTmHalf = 64;                                    // epilogue: tokens at a time in shared memory
+static_assert(kTmHalf * kTmBR * 4 <= kTmAct + kTmWgt, "the epilogue must fit in the stages");
 
 struct alignas(64) TmaDesc {
     unsigned long long w[16];
@@ -144,21 +143,52 @@ __device__ __forceinline__ void stq_mxfp8_tma_stage(const TmaGemmArgs& p, uint8_
         __syncwarp();
         if (lane == 0) mb_arrive(empty + st);
     }
-    bk::pdl_launch_dependents();   // after the K loop, as stq_mxfp8_gemm_kernel
+
+    // Output Hadamard-128 * svh, its stages in the order of fwht128. A thread holds rows 8 r + 2 tig + {0, 1} of its warp's 64:
+    // stage 1 pairs its own two, 2 and 4 its neighbours in the quad, 8 to 32 its own r. Stage 64 pairs two warps, in the
+    // stages' memory, where 64 tokens x 256 rows at a time also become rows of the output.
+#pragma unroll
+    for (int mt = 0; mt < 4; ++mt) {
+#pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            float (&c)[4] = acc[mt][r];
+#pragma unroll
+            for (int p = 0; p < 4; p += 2) {
+                const float lo = c[p], hi = c[p + 1];
+                c[p] = lo + hi, c[p + 1] = lo - hi;
+            }
+#pragma unroll
+            for (int bit = 1; bit < 4; bit <<= 1)
+#pragma unroll
+                for (int p = 0; p < 4; ++p) {
+                    const float o = __shfl_xor_sync(0xffffffffu, c[p], bit);
+                    c[p] = (tig & bit) ? o - c[p] : c[p] + o;
+                }
+        }
+#pragma unroll
+        for (int len = 1; len < 8; len <<= 1)
+#pragma unroll
+            for (int r = 0; r < 8; ++r)
+                if (!(r & len))
+#pragma unroll
+                    for (int p = 0; p < 4; ++p) {
+                        const float lo = acc[mt][r][p], hi = acc[mt][r | len][p];
+                        acc[mt][r][p] = lo + hi, acc[mt][r | len][p] = lo - hi;
+                    }
+    }
+    bk::pdl_launch_dependents();
     __syncthreads();
 
-    // Output Hadamard-128 * svh: 64 tokens x 256 rows at a time in the stages' memory, eight tokens a transform.
     float* out_sm = reinterpret_cast<float*>(smem);
-    const int grp = tid >> 7, i128 = tid & 127, col = row_l + grp * 128 + i128;
-    float* fw = out_sm + kTmHalf * kTmBR + grp * kTmFwht * kHad;
+    const int col = row_l + tid;
     const uint16_t* svh = m == 0 ? a.svh0 : a.svh1;
     const bool live = col < a.strip_rows;
     const float sv = live ? __half2float(__ushort_as_half(svh[a.row0 + col])) : 0.0f;
     float* om = a.out + (size_t) m * (size_t) a.M * (size_t) a.ld_y + col;
-    uint16_t* om16 = reinterpret_cast<uint16_t*>(a.out) + (size_t) m * (size_t) a.M * (size_t) a.ld_y + col;
     for (int h = 0; h < 2; ++h) {
         const int t0 = tok0 + h * kTmHalf;
         if (t0 >= a.M) break;
+        if (h) __syncthreads();   // the first half is read
         if (warp_m == h) {
 #pragma unroll
             for (int mt = 0; mt < 4; ++mt)
@@ -170,37 +200,12 @@ __device__ __forceinline__ void stq_mxfp8_tma_stage(const TmaGemmArgs& p, uint8_
                 }
         }
         __syncthreads();
-        for (int b = 0; b < kTmHalf && t0 + b < a.M; b += kTmFwht) {
-            float v[kTmFwht];
-#pragma unroll
-            for (int j = 0; j < kTmFwht; ++j) {
-                float x = out_sm[(b + j) * kTmBR + grp * 128 + i128];
-#pragma unroll
-                for (int len = 1; len < 32; len <<= 1) {   // fwht128's steps
-                    const float o = __shfl_xor_sync(0xffffffffu, x, len);
-                    x = (i128 & len) ? o - x : x + o;
-                }
-                v[j] = x;
-            }
-#pragma unroll
-            for (int len = 32; len < kHad; len <<= 1) {
-#pragma unroll
-                for (int j = 0; j < kTmFwht; ++j) fw[j * kHad + i128] = v[j];
-                __syncthreads();
-#pragma unroll
-                for (int j = 0; j < kTmFwht; ++j) {
-                    const float o = fw[j * kHad + (i128 ^ len)];
-                    v[j] = (i128 & len) ? o - v[j] : v[j] + o;
-                }
-                __syncthreads();
-            }
-#pragma unroll
-            for (int j = 0; j < kTmFwht; ++j)
-                if (live && t0 + b + j < a.M) {
-                    const float val = v[j] * 0.08838834764831845f * sv;
-                    if (a.out_bf16) om16[(size_t) (t0 + b + j) * (size_t) a.ld_y] = __bfloat16_as_ushort(__float2bfloat16_rn(val));
-                    else om[(size_t) (t0 + b + j) * (size_t) a.ld_y] = val;
-                }
+        if (!live) continue;
+#pragma unroll 8
+        for (int b = 0; b < kTmHalf; ++b) {
+            if (t0 + b >= a.M) break;
+            const float v = out_sm[b * kTmBR + tid], o = out_sm[b * kTmBR + (tid ^ 64)];
+            om[(size_t) (t0 + b) * (size_t) a.ld_y] = ((tid & 64) ? o - v : v + o) * kFwht128Scale * sv;
         }
     }
 }
@@ -213,8 +218,9 @@ __global__ void __launch_bounds__(kMxThreads, 1) stq_mxfp8_tma_kernel(const __gr
 // ---- Stage 3: SwiGLU (inputs already Hadamard*svh from GEMM epilogue) + fused down Hadamard-128 + MXFP8 quant --------
 
 __global__ void __launch_bounds__(kHad) stq_prompt_mxfp8_swiglu_strip_kernel(
-    const void* g_in, const void* u_in, int in_bf16, int row0, int strip_rows, int total_rows, int M,
-    float* y_f32, uint16_t* act_h, const uint16_t* down_suh, uint8_t* down_codes, uint8_t* down_scales) {
+    const float* g_in, const float* u_in, int row0, int strip_rows, int total_rows, int M,
+    float* y_f32, uint16_t* act_h, const uint16_t* down_suh, uint8_t* down_codes, uint8_t* down_scales,
+    CodeOrder order) {
     __shared__ float sm[kHad];
     alignas(16) __shared__ uint8_t sbuf[132];
     bk::pdl_launch_dependents();
@@ -223,16 +229,14 @@ __global__ void __launch_bounds__(kHad) stq_prompt_mxfp8_swiglu_strip_kernel(
     const int r_local = (int) blockIdx.x * kHad + (int) threadIdx.x;
     const int r = row0 + r_local;
     const size_t idx_s = (size_t) t * (size_t) strip_rows + (size_t) r_local;
-    const float gv = in_bf16 ? __uint_as_float(((uint32_t) static_cast<const uint16_t*>(g_in)[idx_s]) << 16)
-                             : static_cast<const float*>(g_in)[idx_s];
-    const float uv = in_bf16 ? __uint_as_float(((uint32_t) static_cast<const uint16_t*>(u_in)[idx_s]) << 16)
-                             : static_cast<const float*>(u_in)[idx_s];
+    const float gv = g_in[idx_s];
+    const float uv = u_in[idx_s];
     const float h = (gv / (1.0f + expf(-gv))) * uv;
     if (y_f32) y_f32[(size_t) t * (size_t) total_rows + (size_t) r] = h;
     if (act_h) act_h[(size_t) t * (size_t) total_rows + (size_t) r] = __bfloat16_as_ushort(__float2bfloat16_rn(h));
     if (down_suh) {
         const float dv = fwht128(h * __half2float(__ushort_as_half(down_suh[r])), sm, (int) threadIdx.x);
         quant128_mxfp8(dv, sbuf, down_codes, down_scales, (size_t) t, total_rows, (row0 / kHad) + (int) blockIdx.x,
-                       (int) threadIdx.x, M);
+                       (int) threadIdx.x, M, order);
     }
 }

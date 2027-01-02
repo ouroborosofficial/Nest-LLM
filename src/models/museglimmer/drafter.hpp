@@ -90,7 +90,9 @@ struct QMat {
 
 struct DraftLayer {
     Mat q, k, v, o, gate, up, down;                      ///< NVFP4 planes as released (k, v always native for PromptPath)
+    StqMat stq_q, stq_k, stq_v, stq_o, stq_gate, stq_up, stq_down;   ///< non-null blob when STQ_PAIR1
     const uint16_t *conv_a = nullptr, *conv_f = nullptr; ///< BF16 [4 E / group][E]: when unquantized
+    StqMat stq_conv_a, stq_conv_f;                       ///< non-null blob when STQ_PAIR1
     QMat q_q, o_q, gate_q, up_q, down_q, conv_a_q, conv_f_q;
     const float *attn_norm = nullptr, *ffn_norm = nullptr, *q_norm = nullptr, *k_norm = nullptr;
     const float *base_a = nullptr, *base_f = nullptr;    ///< the convolutions' base kernels [2][2][E]
@@ -101,14 +103,21 @@ struct DraftWeights {
     DraftGeometry g;
     DflashQuant qmode = DflashQuant::Off;
     Mat fc[kTaps];                                       ///< tap j's block of the feature projection [E][E]
+    StqMat stq_fc[kTaps];                                ///< non-null blob when STQ_PAIR1
     const float *hidden_norm = nullptr, *norm = nullptr;
     const uint16_t* sel_h = nullptr;                     ///< BF16 [rank][E]
+    StqMat stq_sel_h;                                    ///< non-null blob when STQ_PAIR1
     const uint16_t *pred = nullptr, *succ = nullptr;     ///< BF16 [vocab][rank] (device or mapped pinned host)
     void *pred_host = nullptr, *succ_host = nullptr;     ///< pinned host backing when selector is host-mapped
     std::vector<DraftLayer> layers;
     uint64_t bytes = 0;
     uint64_t host_selector_bytes = 0;
+    bool has_stq = false;
+    bool has_nvfp4 = false;
 };
+
+/// Device weight bytes of the NVFP-Dual drafter slab when BASALT_MUSEGLIMMER_DFLASH_QUANT != Off (0 when Off / STQ drafter).
+uint64_t drafter_nvfp_dual_bytes(const Pack& pack);
 
 /// One session's rings, in bytes (fp16 keys and values of every drafter layer).
 inline uint64_t draft_ring_bytes(const DraftGeometry& d) {
@@ -210,7 +219,7 @@ inline spec::dflash2::Shape draft_shape(const Geometry& g) {
     return sh;
 }
 
-// The drafter's products on the window gemm (spec/dflash2_block.hpp's Ops): native NVFP4/BF16 when unquantized,
+// The drafter's products on the window gemm (spec/dflash2_block.hpp's Ops): native NVFP4/BF16, opt-in STQ_PAIR1,
 // or int8 Tensor Core NVFP4/NVFP3-DUAL/NVFP2.5-DUAL with fused SwiGLU->Q8_1 when BASALT_MUSEGLIMMER_DFLASH_QUANT is set.
 struct DraftOps {
     const DraftWeights& w;
@@ -221,6 +230,8 @@ struct DraftOps {
     cudaStream_t s;
     void* hbuf = nullptr;       // a block's pass: SwiGLU bf16 (or packed Q8_1 when gate/up are quantized)
     void* act_q8 = nullptr;     // scratch Q8_1 activation buffer [B][max(E, qd)]
+    const StqDecodeScratch* stq = nullptr;   // dense STQ decode scratch (when the drafter holds STQ_PAIR1 tensors)
+    const void* mlp_in = nullptr;            // deferred BF16 input for fused stq_dense_mlp (swiglu -> prod(Down))
 
     spec::dflash2::LayerVecs layer(int l) const {
         const DraftLayer& L = w.layers[(size_t) l];
@@ -261,8 +272,13 @@ struct DraftOps {
                 run_qmat(qm, act_q8, y, R);
                 return;
             }
-            kernels::wgemm::Call c;
+            const StqMat& sm = k == spec::dflash2::Kind::ConvA ? L.stq_conv_a : L.stq_conv_f;
             const int64_t dyn = ld_dyn();
+            if (sm.blob) {
+                stq_dense_gemm(dense_of(sm), a, true, y, dyn, R, *stq, s);
+                return;
+            }
+            kernels::wgemm::Call c;
             c.fmt = kernels::wgemm::Format::Bf16;
             c.K = g.n_embd;
             c.m[0] = {(const uint8_t*) (k == spec::dflash2::Kind::ConvA ? L.conv_a : L.conv_f), dyn, nullptr, y, dyn};
@@ -279,8 +295,20 @@ struct DraftOps {
             run_qmat(L.down_q, a, y, R);
             return;
         }
-        kernels::wgemm::Call c;
+        if (k == spec::dflash2::Kind::Down && mlp_in && L.stq_gate.blob && L.stq_up.blob && L.stq_down.blob) {
+            const void* x_in = mlp_in;
+            mlp_in = nullptr;
+            stq_dense_mlp(dense_of(L.stq_gate), dense_of(L.stq_up), dense_of(L.stq_down), x_in, true, y, L.stq_down.rows, R,
+                          *stq, s);
+            return;
+        }
+        const StqMat& sm = k == spec::dflash2::Kind::O ? L.stq_o : L.stq_down;
+        if (sm.blob) {
+            stq_dense_gemm(dense_of(sm), a, true, y, sm.rows, R, *stq, s);
+            return;
+        }
         const Mat& m = k == spec::dflash2::Kind::O ? L.o : L.down;
+        kernels::wgemm::Call c;
         c.fmt = kernels::wgemm::Format::Nvfp4;
         c.K = m.K;
         c.m[0] = mat(m, y, m.rows);
@@ -299,6 +327,21 @@ struct DraftOps {
             c.m[1] = mat(L.v, v, L.v.rows);
             c.n = 2;
             run(c, a, R);
+            return;
+        }
+        if (L.stq_q.blob || L.stq_k.blob || L.stq_v.blob) {
+            kernels::wgemm::Call c;
+            c.fmt = kernels::wgemm::Format::Nvfp4;
+            c.K = g.n_embd;
+            c.n = 0;
+            const auto add_or_stq = [&](const Mat& nv, const StqMat& sm, float* out) {
+                if (sm.blob) stq_dense_gemm(dense_of(sm), a, true, out, sm.rows, R, *stq, s);
+                else c.m[c.n++] = mat(nv, out, nv.rows);
+            };
+            add_or_stq(L.q, L.stq_q, q);
+            add_or_stq(L.k, L.stq_k, k);
+            add_or_stq(L.v, L.stq_v, v);
+            if (c.n > 0) run(c, a, R);
             return;
         }
         kernels::wgemm::Call c;
@@ -326,6 +369,15 @@ struct DraftOps {
             }
             return;
         }
+        if (L.stq_gate.blob && L.stq_up.blob) {
+            if (L.stq_down.blob) {
+                mlp_in = a;   // defer to prod(Kind::Down) so stq_dense_mlp fuses SwiGLU with down's input Hadamard in FP32
+                return;
+            }
+            stq_dense_swiglu(dense_of(L.stq_gate), dense_of(L.stq_up), a, true, static_cast<uint16_t*>(hbuf), nullptr, R,
+                             *stq, s);
+            return;
+        }
         kernels::wgemm::Call c;
         c.fmt = kernels::wgemm::Format::Nvfp4;
         c.K = g.n_embd;
@@ -339,6 +391,18 @@ struct DraftOps {
 
     void kv(int l, const void* a, float* k, float* v, int n) {
         const DraftLayer& L = w.layers[(size_t) l];
+        if (L.stq_k.blob || L.stq_v.blob) {
+            kernels::wgemm::Call c;
+            c.fmt = kernels::wgemm::Format::Nvfp4;
+            c.K = g.n_embd;
+            c.n = 0;
+            if (L.stq_k.blob) stq_dense_gemm(dense_of(L.stq_k), a, true, k, L.stq_k.rows, n, *stq, s);
+            else c.m[c.n++] = mat(L.k, k, L.k.rows);
+            if (L.stq_v.blob) stq_dense_gemm(dense_of(L.stq_v), a, true, v, L.stq_v.rows, n, *stq, s);
+            else c.m[c.n++] = mat(L.v, v, L.v.rows);
+            if (c.n > 0) run(c, a, n);
+            return;
+        }
         kernels::wgemm::Call c;
         c.fmt = kernels::wgemm::Format::Nvfp4;
         c.K = g.n_embd;

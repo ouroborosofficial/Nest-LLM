@@ -228,7 +228,7 @@ class NestMonitorAutoOpen(unittest.TestCase):
                     mock.patch("webbrowser.open", side_effect=lambda url: (opened.append(url), True)[1]), \
                     mock.patch("serve.engine.modelfile.model_config", side_effect=lambda spec, binary: {
                         "args": [], "engine_bin": str(eng), "log": None, "tokenizer": tok, "model_name": Path(spec.path).name}), \
-                    mock.patch.object(server, "model_plan", return_value={"devices": "0", "cards": [{"smi": 0}]}), \
+                    mock.patch("serve.start_models.model_plan", return_value={"devices": "0", "cards": [{"smi": 0}]}), \
                     mock.patch.object(server, "flag_refused", return_value=False), \
                     mock.patch.object(server, "engine_flags_of", return_value=set()), \
                     mock.patch.object(server, "Registry", Spy), \
