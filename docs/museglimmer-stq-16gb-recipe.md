@@ -1,6 +1,6 @@
 # Muse Glimmer 1.5 30B (`STQ-3.50bpw-Attn4.00`) on a Single 16 GB RTX 5080
 
-**Status:** Qualified and promoted on Windows 11 (`basalt v0.11.0`, Round 3, branch `museglimmer-stq-16gb`) on a single **NVIDIA GeForce RTX 5080 (16 GB GDDR7, 360 W stock, PCIe 4.0 x16 riser)** + **Ryzen 9 9950X3D** + **64 GB DDR5-6000**.
+**Status:** Qualified and promoted on Windows 11 (`Nest-LLM / basalt v0.12.0`, Round 4, branch `main`) on a single **NVIDIA GeForce RTX 5080 (16 GB GDDR7, 360 W stock, PCIe 4.0 x16 riser)** + **Ryzen 9 9950X3D** + **64 GB DDR5-6000**.
 
 **Pack Download:** [`ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB`](https://huggingface.co/ouroborosofficial/Muse-Glimmer-1.5-30B-STQ-NVFP-Dual-16GB) (base STQ-3.50bpw-Attn4.00 pack originally quantized by [`florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt`](https://huggingface.co/florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt) from [`meta-models/Muse-Glimmer-1.5-30B`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B), paired with Ouroboros load-time **NVFP-Dual** compression & 16 GB configs).
 
@@ -42,6 +42,35 @@ All numbers measured on `Muse-Glimmer-1.5-30B-STQ-3.50bpw-Attn4.00.basalt` (`15.
 | **Round 2C (`+tiled NVFP-Dual +SMEM cand +strip=3328`, 262K auto)** | **262K (`262,144`)** | **4,359** | **3,677** | **192.3** | **1,001.3** | **136.6** | **20.6 / 95.2 / 12.7** |
 | **Round 3 (`+bar.sync norm +balanced short strips`, 262K auto)** | **262K (`262,144`)** | **4,409** | **3,704** | **192.3** | **1,001.8** | **136.5** | **20.6 / 95.2 / 12.7** |
 | **Round 3 + opt-in `BASALT_STQ_UGU_BF16=1` (`-52 MiB`, KLD `0.03608`)** | **262K (`262,144`)** | **4,430** | **3,719** | 182.2* | **1,006.4** | **138.2** | *diff seed1 sample |
+| **Round 4 (`v0.12.0` sync, `--kv int8 --kv-resident auto`)** | **262K (`262,144`)** | **4,889** | **4,302** | 170.0 | **1,034.0** | **144.0** | **20.6 / 96.8 / 13.2** |
+| **Round 4 (`v0.12.0` sync, `--kv nvfp4 --kv-resident auto`, 13/13 VRAM)** | **262K (`262,144`)** | **4,880** | **4,319** | **196.1** | **950.1** | **143.6** | **20.6 / 96.8 / 13.2** |
+| **Round 4 (`+draft_lmq` 1-bit screen + exact NVFP4 rescore, `--kv nvfp4`)** | **128K (`131,072`)** | **4,880** | **4,319** | **200.9** | **950.3** | **142.2** | **20.9 / 96.8 / 12.7** |
+
+### Round 4 (`v0.12.0` Upstream Sync + Lossless Stochastic Tree & 1-Bit Draft `lm_head` Screen)
+
+Two additional 100%-target-lossless decode optimizations ship enabled by default on top of the `v0.12.0` upstream sync (which brought raw-fragment NVFP4 global attention keeping all 39 SWA layers in FP16 and all 13/13 global layers 100% VRAM-resident at 262K, plus rename-following `SuffixDrafter`):
+
+1. **Lossless Without-Replacement Stochastic Tree Verification (`BASALT_MUSEGLIMMER_STOCH_TREE=1`, `BASALT_MUSEGLIMMER_STOCH_GAMMA=3.5`):**
+   - Replaces independent target draws on deterministic trees with exact FP64 multi-round without-replacement rejection sampling (`drawn_tree_pick` in `sampler_tail.cuh` for narrow `top_k <= 64` and `sampler_wide.cuh` for wide `top_k == 0 / > 64`), driven by CUDA-graph-captured `candidate_tree_stoch` (`block_graph_stoch_`).
+   - On a 4-prompt diverse high-entropy suite (`temp=1.0, top_p=0.95, top_k=64`, `kv=nvfp4`), lifts sampled decode from **`212.9 tok/s` (`81.6%` of greedy `260.8`) -> `249.5 tok/s` (`95.7%` of greedy, `+17.2%` / `+36.6 tok/s`)** while preserving the exact target sampling distribution.
+2. **Draft-Only 1-Bit Sign `lm_head` Screen + Exact NVFP4 Block-Union Rescore (`BASALT_MUSEGLIMMER_DRAFT_LMQ=auto`, `BASALT_MUSEGLIMMER_LMQ_TOPB=24`):**
+   - Packs a `161.1 MiB` 1-bit sign copy + row MAD scales directly from `output.weight` (`NVFP4_PLANES`) at attach time whenever VRAM has `>= 177 MiB` spare beyond full planned KV (`auto` never triggers host KV spill or startup refusal; `=0` disables, `=1` forces when single-slot KV fits).
+   - Screens all vocab blocks via zero-SMEM `mma.m16n8k32.s32.s8.s8.s32`, unions top-24 blocks per slot, rescores only those exact NVFP4 blocks via persistent `mma.m16n8k16` (`narrow_bf16.cuh`), and writes top-16 candidates directly into `d.lp` while reusing `Shared::hraw` (zero extra scratch VRAM).
+   - Target verification is completely untouched (**4/4 100% bitwise greedy parity** vs `--spec 0`); lifts `tg conv` **`195.6 -> 200.9 tok/s` (`+5.3 tok/s`)** and `tg struct` `945.8 -> 950.3 tok/s`.
+
+#### Live 262K All-VRAM Suite (`--kv nvfp4 --kv-resident auto --max-context 262144 --vram-reserve-mib 128`, `0%` Host Spill, `STOCH_TREE=1` + `DRAFT_LMQ=auto` Active)
+
+| Workload | Prefill | Decode | Verification |
+|---|---:|---:|:---:|
+| Greedy Code — Red-Black Tree (`768 tok`) | 1,465 t/s | **455.6 tok/s** *(509.9 `int8`)* | 100% bitwise greedy parity |
+| Greedy Code — Three.js 3D Lighthouse (`768 tok`) | 1,419 t/s | **466.2 tok/s** *(466.7 `int8`)* | 100% bitwise greedy parity |
+| Greedy Full-File Rewrite w/ Rename (`952 tok`) | 3,569 t/s | **968.5 tok/s** | Rename-following suffix |
+| Sampled (`temp=1.0, top_p=0.95, k=64`) — RB-Tree | 1,326 t/s | **540.6 tok/s** | Valid Python, lossless tree |
+| Sampled (`temp=1.0, top_p=0.95, k=64`) — Three.js | 1,359 t/s | **418.3 tok/s** | Lossless tree |
+| Sampled (`temp=1.0, top_p=0.95`) — Technical Chat (`k=64` / `k=0` wide) | 1,312 / 1,332 t/s | **162.3 / 165.6 tok/s** | Narrow & wide paths verified |
+| Sampled (`temp=1.0, top_p=0.95, k=64`) — Full-File Rewrite | 3,444 t/s | **908.0 tok/s** *(987.8 @192r)* | Rename-following suffix |
+| Filled Context **120K** (`119,017` prompt tok, `0%` spill) | **3,795 tok/s** (`31.4 s`) | **151.9 tok/s** | Needle Recall **PASS** |
+| Filled Context **200K** (`200,017` prompt tok, `0%` spill) | **3,220 tok/s** (`62.1 s`) | **132.0 tok/s** | Needle Recall **PASS** |
 
 ### Hardware Ceiling & Decode Plateau Verdict (Round 3 Nsight Audit)
 

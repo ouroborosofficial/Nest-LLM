@@ -89,6 +89,16 @@ struct SamplerParams {
     const float* q_p = nullptr;
     int q_n = 0;
     int n_drawn = 0;
+    // Tree multi-child rejection sampling (without replacement): when tree_n_children != nullptr for row t < n_drawn,
+    // node t has tree_n_children[t] children in creation order with candidate indices tree_child_pick[t * tree_stride + r]
+    // (0 <= x < q_n) drawn without replacement from unnormalized q_p[t * q_n ..] over q_ids[t * q_n ..].
+    // Each child r is tested in order against the remaining target residual; on acceptance tree_accepted_child[t] = r
+    // (if non-null) and token q_ids[t * q_n + x] is returned; on rejection residual becomes max(0, p_rem - mass * q_rem / Z)
+    // and q_rem[x] = 0. If all children reject, tree_accepted_child[t] = -1 and a bonus token is drawn from p_rem / mass.
+    const uint8_t* tree_n_children = nullptr;
+    const uint8_t* tree_child_pick = nullptr;
+    int* tree_accepted_child = nullptr;
+    int tree_stride = 0;
 };
 
 // Rows of different requests can go in one wide-path call (`row_seeds`, `row_counters`) when each is a plain sampled row and
@@ -98,8 +108,8 @@ struct SamplerParams {
 inline bool sampler_rows_batchable(const SamplerParams& p) {
     return !p.greedy && p.temperature > 0.0f && p.penalty_last_n <= 0 && p.think_temperature < 0.0f && p.logit_bias == nullptr &&
            p.allow_mask == nullptr && p.top_ids == nullptr && p.n_top == 0 && p.drafts == nullptr && p.q_ids == nullptr &&
-           p.q_p == nullptr && p.n_drawn == 0 && !p.draw_drafts && p.xtc_prob <= 0.0f && p.row_offsets == nullptr &&
-           p.row_seeds == nullptr && p.row_counters == nullptr;
+           p.q_p == nullptr && p.n_drawn == 0 && !p.draw_drafts && p.tree_n_children == nullptr && p.xtc_prob <= 0.0f &&
+           p.row_offsets == nullptr && p.row_seeds == nullptr && p.row_counters == nullptr;
 }
 inline bool sampler_rows_share(const SamplerParams& a, const SamplerParams& b) {
     return a.top_k == b.top_k && a.top_p == b.top_p && a.min_p == b.min_p && a.temperature == b.temperature &&

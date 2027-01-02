@@ -306,6 +306,9 @@ public:
     // drafter.cpp: the block drafter's drafts after `anchor`, the token at `pos`
     model::Result draft_begin(int32_t anchor, int64_t pos, int n) override;
     model::Result draft_end(int32_t* ids, float* conf, int max_n, int& n, const DraftNeed& need) override;
+    std::optional<bool> last_drafts_drawn() const override {
+        return ds_ ? std::optional<bool>(ds_->stoch_ready) : std::optional<bool>(false);
+    }
     // batch_draft.cpp: the blocks of several sessions of this model in passes through the shared scratch
     model::Result draft_batch(model::ModelSession* const* peers, const int32_t* anchors, const int64_t* pos, const int* n,
                               int count) override;
@@ -415,7 +418,8 @@ private:
     bool alone() const { return m_.sessions() == 1; }
     // `offsets`: each row's draw offset on the card (a tree window's depths), null: its row index
     const int32_t* draw(const model::DecodeRequest& r, int t0, int rows, std::string& err, cudaStream_t st,
-                        const int32_t* offsets = nullptr);
+                        const int32_t* offsets = nullptr, const bk::StochTreeData* stoch = nullptr,
+                        int32_t* stoch_acc = nullptr);
     // drafter.cpp: n rows at pos (their tap sum `dacc`) into the drafter's rings; the rings' content set to start at pos
     void draft_commit(const float* dacc, int n, int64_t pos, cudaStream_t s);
     void draft_reset(int64_t pos);
@@ -453,8 +457,13 @@ private:
     void draft_solo(int32_t anchor, int64_t pos, int B);
     void draft_layers(const int32_t* tok, const int32_t* bpos, const spec::dflash2::Seg* seg, int S, const int* r0, int R,
                       cudaStream_t s);
-    void draft_head(const void* packed, int rows, cudaStream_t s);
-    void draft_tree(DraftState& ds, const int32_t* tok, const int32_t* anchor, int B, int tn, cudaStream_t s);
+    void draft_head(const void* packed, int rows, cudaStream_t s, bool skip_lm = false);
+    void draft_tree(DraftState& ds, const int32_t* tok, const int32_t* anchor, int B, int tn, cudaStream_t s,
+                    bool stoch = false, bool lp_ready = false);
+    bool use_stoch_draft() const {
+        return ds_ && stoch_tree_enabled() && !sampling_.greedy && sampling_.temperature > 0.0f &&
+               sampling_.draw_drafts && m_.drafter().g.top_k <= bk::StochTreeData::kMaxTop;
+    }
     // batch_draft.cpp: a batch window's rows (their tap sums in the main scratch) into each segment's session's rings
     void batch_commit(const model::BatchView& v, float* dacc = nullptr, void* dact = nullptr, float* dk = nullptr,
                       float* dv = nullptr, int32_t* cpos = nullptr, const int32_t* io = nullptr,
@@ -510,7 +519,9 @@ private:
     bk::SamplerParams sampling_;
     int head_rows_ = 0;
     std::unique_ptr<DraftState> ds_;         // with a drafter: the rings and the last block's drafts
-    SoloGraph block_graph_;                  // draft_solo's
+    SoloGraph block_graph_;                  // draft_solo's (deterministic tree)
+    SoloGraph block_graph_stoch_;            // draft_solo's (stochastic tree)
+    uint64_t stoch_round_ = 0;               // monotonic per-session counter for stochastic tree Philox stream
     std::map<int, SoloGraph> commit_graphs_; // draft_commit's, by rows
 };
 

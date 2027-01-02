@@ -11,6 +11,7 @@
 #include "basalt/kernels/window_gemm.hpp"
 #include "basalt/model/batch_driver.hpp"
 #include "basalt/model/split_hooks.hpp"
+#include "basalt/kernels/draft_lmq.hpp"
 #include "basalt/kernels/stq_dense.hpp"
 #include "basalt/models/museglimmer/kernels.hpp"
 #include "models/museglimmer/pack.hpp"
@@ -339,6 +340,7 @@ public:
     const LayerWeights& layer(int l) const { return layers_[(size_t) l]; }
     const Mat& embedding() const { return embd_; }            ///< [vocab_rows][n_embd], NVFP4 or MXFP8 (Pack::mx8)
     const Mat& head() const { return head_; }                 ///< [vocab_rows][n_embd], the same
+    const basalt::kernels::DraftLmQ& draft_lmq() const { return lmq_; }
     const float* output_norm() const { return output_norm_; }
     KvType kv_type() const { return kv_; }
     bool kv_host_vmm() const { return kv_host_vmm_; }
@@ -436,6 +438,7 @@ private:
     uint64_t host_selector_bytes_ = 0;
     int load_dev_ = 0;                       ///< the device mat()/norm()/device_buf() allocate on (the layer's card)
     Mat embd_, head_;
+    basalt::kernels::DraftLmQ lmq_;
     std::unique_ptr<DraftWeights> draft_;
     float* output_norm_ = nullptr;
     std::vector<RopeTab> rope_swa_;          ///< per card

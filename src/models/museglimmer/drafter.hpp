@@ -145,6 +145,49 @@ struct DraftScratch {
 /// A session's drafter: its rings, what they hold, and its last block's drafts.
 constexpr float kTreeTemp = 1.0f / 0.6f;
 
+inline bool stoch_tree_enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("BASALT_MUSEGLIMMER_STOCH_TREE");
+        return !v || !*v || (std::strcmp(v, "0") != 0 && std::strcmp(v, "off") != 0 && std::strcmp(v, "false") != 0);
+    }();
+    return on;
+}
+
+inline float stoch_tree_gamma(float temp) {
+    static const float forced = [] {
+        const char* v = std::getenv("BASALT_MUSEGLIMMER_STOCH_GAMMA");
+        if (!v || !*v) return 0.0f;
+        const float f = std::strtof(v, nullptr);
+        return f > 0.0f ? f : 0.0f;
+    }();
+    if (forced > 0.0f) return forced;
+    (void) temp;
+    // Sharp proposal over pairs (beta=0.6 on raw lp+dot): only near ties randomize, matching Ember's df_q_beta=9.0
+    return 3.5f;
+}
+
+/// 0 = off, 1 = force on, 2 = auto (enable when VRAM leaves full planned KV + reserve free).
+inline int draft_lmq_mode() {
+    static const int mode = [] {
+        const char* v = std::getenv("BASALT_MUSEGLIMMER_DRAFT_LMQ");
+        if (!v || !*v) return 2;
+        if (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0 || std::strcmp(v, "false") == 0) return 0;
+        if (std::strcmp(v, "1") == 0 || std::strcmp(v, "on") == 0 || std::strcmp(v, "true") == 0) return 1;
+        return 2;
+    }();
+    return mode;
+}
+
+inline int draft_lmq_topb() {
+    static const int topb = [] {
+        const char* v = std::getenv("BASALT_MUSEGLIMMER_LMQ_TOPB");
+        if (!v || !*v) return 24;
+        const int n = std::atoi(v);
+        return n >= 4 && n <= 32 ? n : 24;
+    }();
+    return topb;
+}
+
 struct DraftState {
     std::vector<uint16_t*> dk, dv;   ///< [layer] fp16 [cells][n_kv][hd], position p in cell p % cells
     int64_t cells = 0;
@@ -164,12 +207,19 @@ struct DraftState {
     kernels::DraftTree* tree = nullptr;
     kernels::DraftTree* tree_h = nullptr;
     float* tree_scale = nullptr;     ///< device [2][kTreeNodes]: candidate_tree's unary and coupling scales by depth
+    kernels::StochTreeData* stoch = nullptr;     ///< device: without-replacement stochastic tree proposals
+    kernels::StochTreeCtl* stoch_ctl = nullptr;  ///< device: stochastic tree gamma/seed/counter (graph-safe)
+    kernels::StochTreeCtl* stoch_ctl_h = nullptr;///< pinned host staging for stoch_ctl
+    int32_t* stoch_acc = nullptr;                ///< device [kTreeNodes]: accepted child rank per node (-1 = rejected)
+    int32_t* stoch_acc_h = nullptr;              ///< pinned host copy of stoch_acc
     bool tree_ready = false;         ///< tree_h holds the last draft_begin's tree
+    bool stoch_ready = false;        ///< last draft_begin built a stochastic tree in `stoch`
     int tree_offered = 0;            ///< the nodes after the root that draft_end offered
 
     void clear_offer() {
         pending = 0;
         tree_ready = false;
+        stoch_ready = false;
         tree_offered = 0;
     }
 

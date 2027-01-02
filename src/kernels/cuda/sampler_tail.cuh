@@ -48,12 +48,87 @@ __device__ __forceinline__ void warp_first(float& bv, int& bi) {
     }
 }
 
+/// Row t's multi-child without-replacement tree rejection sampling (one thread, exact marginal distribution P).
+template <class Prob>
+__device__ int drawn_tree_pick(const int* ids, Prob prob, int n, const SamplerParams& p, int t, int pick) {
+    const int n_ch = (int) p.tree_n_children[t];
+    if (n_ch <= 0 || p.q_ids == nullptr || p.q_p == nullptr || p.q_n <= 0) {
+        if (p.tree_accepted_child) p.tree_accepted_child[t] = -1;
+        return pick;
+    }
+    const int qn = p.q_n < 16 ? p.q_n : 16;
+    const int* qi = p.q_ids + (size_t) t * p.q_n;
+    const float* qp = p.q_p + (size_t) t * p.q_n;
+    const uint8_t* ch_pick = p.tree_child_pick + (size_t) t * p.tree_stride;
+
+    double p_rem[kSelMax];
+    for (int i = 0; i < n; ++i) p_rem[i] = prob(i);
+    int at[16];
+    double q_rem[16];
+    for (int k = 0; k < qn; ++k) {
+        q_rem[k] = (double) qp[k];
+        int found = -1;
+        const int id_k = qi[k];
+        if (id_k >= 0) {
+            for (int i = 0; i < n; ++i) {
+                if (ids[i] == id_k) { found = i; break; }
+            }
+        }
+        at[k] = found;
+    }
+
+    double mass = 1.0;
+    for (int r = 0; r < n_ch; ++r) {
+        const int x = (int) ch_pick[r];
+        if (x < 0 || x >= qn) continue;
+        double z = 0.0;
+        for (int k = 0; k < qn; ++k) z += q_rem[k];
+        if (!(z > 0.0)) break;
+        const double px = at[x] >= 0 ? p_rem[at[x]] : 0.0;
+        const double qx = q_rem[x];
+        const double u = (double) philox_uniform(p.seed, row_counter(p, t), kPhiloxTreeKeep + (uint32_t) r);
+        if (qx > 0.0 && (px * z >= mass * qx || u * mass * qx < px * z)) {
+            if (p.tree_accepted_child) p.tree_accepted_child[t] = r;
+            return qi[x];
+        }
+        const double inv_z = mass / z;
+        for (int k = 0; k < qn; ++k) {
+            if (at[k] >= 0 && q_rem[k] > 0.0) {
+                const double sub = q_rem[k] * inv_z;
+                p_rem[at[k]] = p_rem[at[k]] > sub ? p_rem[at[k]] - sub : 0.0;
+            }
+        }
+        if (at[x] >= 0) p_rem[at[x]] = 0.0;
+        double new_mass = 0.0;
+        for (int i = 0; i < n; ++i) new_mass += p_rem[i];
+        if (!(new_mass > 0.0)) {
+            if (p.tree_accepted_child) p.tree_accepted_child[t] = r;
+            return qi[x];
+        }
+        mass = new_mass;
+        q_rem[x] = 0.0;
+    }
+
+    if (p.tree_accepted_child) p.tree_accepted_child[t] = -1;
+    const double thr = (double) philox_uniform(p.seed, row_counter(p, t), kPhiloxPick) * mass;
+    double cum = 0.0;
+    int last = -1;
+    for (int i = 0; i < n; ++i) {
+        if (p_rem[i] <= 0.0) continue;
+        cum += p_rem[i];
+        last = i;
+        if (thr < cum) return ids[i];
+    }
+    return last >= 0 ? ids[last] : pick;
+}
+
 /// Row t's token under a drawn draft (one thread, after the row's final distribution: prob(i) for ids[0 .. n), n > 0):
 /// the draft kept with probability min(1, p(d) / q(d)) on the keep stream, else the residual max(p - q, 0) drawn with the
 /// row's own uniform.  `pick`, the plain draw, stands when the residual has no mass left (only by rounding: an empty
 /// residual means p <= q everywhere, which keeps the draft).
 template <class Prob>
 __device__ int drawn_pick(const int* ids, Prob prob, int n, const SamplerParams& p, int t, int pick) {
+    if (p.tree_n_children != nullptr) return drawn_tree_pick(ids, prob, n, p, t, pick);
     const int d = p.drafts[t];
     const int* qi = p.q_ids + (size_t) t * p.q_n;
     const float* qp = p.q_p + (size_t) t * p.q_n;
@@ -330,6 +405,8 @@ __device__ void sampled_tail_warp(int* sel_ids, float* sel_logit, int k, const S
             pick = drawn_pick(sel_ids, [&](int i) { return ex[i]; }, n_keep, p, t, pick);
             for (int i = 0; i < n_keep; ++i)
                 if (sel_ids[i] == pick) { pi = i; break; }
+        } else if (t < p.n_drawn && p.tree_accepted_child) {
+            p.tree_accepted_child[t] = -1;
         }
         out[t] = pick;
         if constexpr (kProb) *prob_out = n_keep > 0 ? (float) ex[pi] : 1.0f;

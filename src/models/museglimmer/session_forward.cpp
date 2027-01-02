@@ -459,7 +459,7 @@ void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool 
 }
 
 const int32_t* Session::draw(const model::DecodeRequest& r, int t0, int rows, std::string& err, cudaStream_t st,
-                             const int32_t* offsets) {
+                             const int32_t* offsets, const bk::StochTreeData* stoch, int32_t* stoch_acc) {
     bk::SamplerParams sp;
     if (r.sampling) sp = *r.sampling;
     else sp.greedy = true;
@@ -483,6 +483,16 @@ const int32_t* Session::draw(const model::DecodeRequest& r, int t0, int rows, st
     }
     sampling_ = sp;
     sp.row_offsets = offsets;
+    if (stoch != nullptr && stoch_acc != nullptr) {
+        sp.n_drawn = rows;
+        sp.q_ids = stoch->q_ids;
+        sp.q_p = stoch->q_p;
+        sp.q_n = bk::StochTreeData::kMaxTop;
+        sp.tree_n_children = stoch->n_children;
+        sp.tree_child_pick = stoch->child_pick;
+        sp.tree_accepted_child = stoch_acc;
+        sp.tree_stride = bk::StochTreeData::kMaxTop;
+    }
     const float* lg = active_logits();
     if (!lg) {
         err = "no active logits";

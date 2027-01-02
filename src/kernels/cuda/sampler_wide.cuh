@@ -227,14 +227,14 @@ sampler_wide_search_kernel(const unsigned* __restrict__ keys, const int* __restr
         for (int i = lo; i < hi; ++i)
             if (irow[i] == q) { r.qpos = i; break; }
     }
-    if (t < p.n_drawn && p.drafts != nullptr && p.q_ids != nullptr && p.q_n > 0) {
-        const int d = p.drafts[t];
+    if (t < p.n_drawn && (p.drafts != nullptr || p.tree_n_children != nullptr) && p.q_ids != nullptr && p.q_n > 0) {
+        const int d = p.drafts ? p.drafts[t] : -1;
         const int* qi = p.q_ids + (size_t) t * p.q_n;
         const int qn = p.q_n < kWideMaxQ ? p.q_n : kWideMaxQ;
         const int* irow = ids + (size_t) t * n_vocab;
         for (int i = lo; i < hi; ++i) {
             const int v = irow[i];
-            if (v == d) r.dpos = i;
+            if (p.drafts != nullptr && v == d) r.dpos = i;
             for (int j = 0; j < qn; ++j)
                 if (qi[j] == v) { r.qpos_arr[j] = i; break; }
         }
@@ -255,6 +255,107 @@ __global__ void sampler_wide_out_kernel(const unsigned* __restrict__ keys, const
     const int pi = r.pick < r.n_keep ? r.pick : (r.n_keep > 0 ? r.n_keep - 1 : 0);
     int pick_id = live && wide_value(kr[pi]) > ninf ? ids[(size_t) t * n_vocab + pi] : 0;
     if (live && t < p.n_drawn && r.n_keep > 0 && r.total2 > 0.0 &&
+        p.tree_n_children != nullptr && p.q_ids != nullptr && p.q_p != nullptr && p.q_n > 0) {
+        const int n_ch = (int) p.tree_n_children[t];
+        const int qn = p.q_n < kWideMaxQ ? p.q_n : kWideMaxQ;
+        const int* qi = p.q_ids + (size_t) t * p.q_n;
+        const float* qp = p.q_p + (size_t) t * p.q_n;
+        const uint8_t* ch_pick = p.tree_child_pick + (size_t) t * p.tree_stride;
+        const double* er = e + (size_t) t * n_vocab;
+        const int* irow = ids + (size_t) t * n_vocab;
+
+        if (n_ch <= 0) {
+            if (p.tree_accepted_child) p.tree_accepted_child[t] = -1;
+        } else {
+            double p_orig[kWideMaxQ], p_cand[kWideMaxQ], q_rem[kWideMaxQ];
+            int cpos[kWideMaxQ];
+            double sum_cand = 0.0;
+            for (int k = 0; k < qn; ++k) {
+                q_rem[k] = (double) qp[k];
+                int pos = r.qpos_arr[k];
+                bool dup = false;
+                for (int j = 0; j < k; ++j)
+                    if (qi[j] == qi[k]) { dup = true; break; }
+                if (!dup && pos >= 0 && pos < r.n_keep) {
+                    cpos[k] = pos;
+                    p_orig[k] = p_cand[k] = er[pos] / r.total2;
+                    sum_cand += p_orig[k];
+                } else {
+                    cpos[k] = -1;
+                    p_orig[k] = p_cand[k] = 0.0;
+                }
+            }
+            const double mass_rest = fmax(1.0 - sum_cand, 0.0);
+            double mass = mass_rest + sum_cand;
+            int acc_r = -1;
+            for (int round = 0; round < n_ch; ++round) {
+                const int x = (int) ch_pick[round];
+                if (x < 0 || x >= qn) continue;
+                double z = 0.0;
+                for (int k = 0; k < qn; ++k) z += q_rem[k];
+                if (!(z > 0.0)) break;
+                const double px = p_cand[x];
+                const double qx = q_rem[x];
+                const double u = (double) philox_uniform(row_seed(p, t), row_counter(p, t), kPhiloxTreeKeep + (uint32_t) round);
+                if (qx > 0.0 && (px * z >= mass * qx || u * mass * qx < px * z)) {
+                    pick_id = qi[x];
+                    acc_r = round;
+                    break;
+                }
+                const double inv_z = mass / z;
+                for (int k = 0; k < qn; ++k) {
+                    if (q_rem[k] > 0.0 && p_cand[k] > 0.0) {
+                        const double sub = q_rem[k] * inv_z;
+                        p_cand[k] = p_cand[k] > sub ? p_cand[k] - sub : 0.0;
+                    }
+                }
+                p_cand[x] = 0.0;
+                double sc = 0.0;
+                for (int k = 0; k < qn; ++k) sc += p_cand[k];
+                const double new_mass = mass_rest + sc;
+                if (!(new_mass > 0.0)) {
+                    pick_id = qi[x];
+                    acc_r = round;
+                    break;
+                }
+                mass = new_mass;
+                q_rem[x] = 0.0;
+            }
+            if (p.tree_accepted_child) p.tree_accepted_child[t] = acc_r;
+            if (acc_r < 0 && mass > 0.0) {
+                double delta[kWideMaxQ];
+                for (int k = 0; k < qn; ++k) delta[k] = p_orig[k] - p_cand[k];
+                const double thr = (double) philox_uniform(row_seed(p, t), row_counter(p, t), kPhiloxPick) * mass;
+                const int C = (r.n_keep + kWideChunks - 1) / kWideChunks;
+                auto cum_before_chunk = [&](int c) {
+                    const int clo = min(r.n_keep, c * C);
+                    double sub = 0.0;
+                    for (int k = 0; k < qn; ++k)
+                        if (cpos[k] >= 0 && cpos[k] < clo) sub += delta[k];
+                    return fmax(pre[(size_t) t * kWideChunks + c] / r.total2 - sub, 0.0);
+                };
+                int lo_c = 0, hi_c = kWideChunks - 1;
+                while (lo_c < hi_c) {
+                    const int mid = (lo_c + hi_c + 1) >> 1;
+                    if (mid * C < r.n_keep && cum_before_chunk(mid) <= thr) lo_c = mid;
+                    else hi_c = mid - 1;
+                }
+                double cum = cum_before_chunk(lo_c);
+                const int ilo = min(r.n_keep, lo_c * C), ihi = min(r.n_keep, ilo + C);
+                int last_i = -1;
+                for (int i = ilo; i < ihi; ++i) {
+                    double rv = er[i] / r.total2;
+                    for (int k = 0; k < qn; ++k)
+                        if (cpos[k] == i) { rv = p_cand[k]; break; }
+                    if (rv <= 0.0) continue;
+                    cum += rv;
+                    last_i = i;
+                    if (thr < cum) { pick_id = irow[i]; last_i = -2; break; }
+                }
+                if (last_i >= 0) pick_id = irow[last_i];
+            }
+        }
+    } else if (live && t < p.n_drawn && r.n_keep > 0 && r.total2 > 0.0 &&
         p.drafts != nullptr && p.q_ids != nullptr && p.q_p != nullptr) {
         const int d = p.drafts[t];
         const int qn = p.q_n < kWideMaxQ ? p.q_n : kWideMaxQ;
@@ -311,6 +412,8 @@ __global__ void sampler_wide_out_kernel(const unsigned* __restrict__ keys, const
                 if (last_i >= 0) pick_id = irow[last_i];
             }
         }
+    } else if (t < p.n_drawn && p.tree_accepted_child != nullptr) {
+        p.tree_accepted_child[t] = -1;
     }
     out[t0 + t] = pick_id;
     if (qprob != nullptr && t0 + t < nq)
@@ -459,9 +562,12 @@ void sample_wide(const float* logits, int n_tokens, int n_vocab, const int* hist
         if (p.row_counters) pr.row_counters = p.row_counters + t0;
         pr.n_drawn = p.n_drawn > t0 ? (p.n_drawn - t0) : 0;
         if (pr.n_drawn > 0) {
-            pr.drafts = p.drafts + t0;
-            pr.q_ids = p.q_ids + (size_t) t0 * p.q_n;
-            pr.q_p = p.q_p + (size_t) t0 * p.q_n;
+            if (p.drafts) pr.drafts = p.drafts + t0;
+            if (p.q_ids) pr.q_ids = p.q_ids + (size_t) t0 * p.q_n;
+            if (p.q_p) pr.q_p = p.q_p + (size_t) t0 * p.q_n;
+            if (p.tree_n_children) pr.tree_n_children = p.tree_n_children + t0;
+            if (p.tree_child_pick) pr.tree_child_pick = p.tree_child_pick + (size_t) t0 * p.tree_stride;
+            if (p.tree_accepted_child) pr.tree_accepted_child = p.tree_accepted_child + t0;
         }
         sampler_wide_keys_kernel<<<dim3((unsigned) nb, (unsigned) R), kWideKeyThreads, 0, cs>>>(
             logits + (size_t) t0 * n_vocab, n_vocab, hist ? history + (size_t) t0 * history_len : nullptr, history_len,

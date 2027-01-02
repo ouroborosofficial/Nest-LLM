@@ -192,6 +192,7 @@ void Session::run_solo(SoloGraph& gr, const DraftScratch& d, int rows, int n, co
 
 void Session::drop_draft_graphs() {
     block_graph_ = SoloGraph();
+    block_graph_stoch_ = SoloGraph();
     commit_graphs_.clear();
 }
 

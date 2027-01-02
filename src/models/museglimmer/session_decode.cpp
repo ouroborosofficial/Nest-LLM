@@ -56,7 +56,9 @@ model::Result Session::decode_window(const model::DecodeRequest& r) {
 // rows as in any window (split_head_body), so the tap sums, the logits and the draws stay on the main card.
 bool Session::tree_window(const model::DecodeRequest& r, model::Result& res) {
     if (!ds_ || !ds_->tree_ready) return false;
+    const bool stoch_ready = ds_->stoch_ready;
     ds_->tree_ready = false;
+    ds_->stoch_ready = false;
     const bk::DraftTree& tr = *ds_->tree_h;
     if (view_ || !r.tree_accepted || !r.row_tokens || r.history_len > 0 || r.n_tokens < 2 || tr.n_nodes > kTreeNodes ||
         r.tokens[0] != tr.tokens[0])
@@ -64,9 +66,13 @@ bool Session::tree_window(const model::DecodeRequest& r, model::Result& res) {
     const int most = std::min({r.n_tokens, tr.n_nodes, ds_->tree_offered + 1});
     int N = 1;
     while (N < most && r.tokens[N] == tr.tokens[N]) ++N;
-    bool chain = true;   // a chain of nodes is a plain window (with whatever follows it)
+    bool chain = true;   // a chain of nodes is a plain window (unless stochastic tree rejection sampling is active)
     for (int t = 1; t < N && chain; ++t) chain = tr.parent[t] == t - 1;
-    if (N < 2 || chain) return false;
+    const bool use_stoch_verify =
+        stoch_ready && N == tr.n_nodes && r.drawn_drafts && r.sampling &&
+        !r.sampling->greedy && r.sampling->temperature > 0.0f && r.sampling->draw_drafts &&
+        r.history_len == 0 && !draws_.bias() && !r.sampling->allow_mask;
+    if (N < 2 || (chain && !use_stoch_verify)) return false;
     const int32_t* tok = tr.tokens;
     const int32_t* par = tr.parent;
     const int32_t* dep = tr.depth;
@@ -91,9 +97,16 @@ bool Session::tree_window(const model::DecodeRequest& r, model::Result& res) {
     head_rows_ = N;
     batch_logits_ = nullptr;
     err.clear();
-    const int32_t* p = draw(r, 0, N, err, stream_, x_->tree + (size_t) kTreeNodes * kTreeSlots);
+    const int32_t* p = draw(r, 0, N, err, stream_, x_->tree + (size_t) kTreeNodes * kTreeSlots,
+                            use_stoch_verify ? ds_->stoch : nullptr, use_stoch_verify ? ds_->stoch_acc : nullptr);
     if (!p) {
         res = {model::Status::Error, model::pick_failure_message("museglimmer", "tree", err)};
+        return true;
+    }
+    if (use_stoch_verify &&
+        cudaMemcpyAsync(ds_->stoch_acc_h, ds_->stoch_acc, (size_t) N * 4, cudaMemcpyDeviceToHost, stream_) != cudaSuccess) {
+        res = {model::Status::Error, model::pick_failure_message("museglimmer", "tree stoch copy", {},
+                                                                 cudaGetErrorString(cudaGetLastError()))};
         return true;
     }
     if (const cudaError_t se = core::window_sync::host_sync(stream_); se != cudaSuccess) {
@@ -108,8 +121,21 @@ bool Session::tree_window(const model::DecodeRequest& r, model::Result& res) {
         tc.path[L] = cur;
         out[L++] = p[cur];
         int next = -1;
-        for (int c = cur + 1; c < N && next < 0; ++c)
-            if (par[c] == cur && tok[c] == p[cur]) next = c;
+        if (use_stoch_verify) {
+            const int acc_r = ds_->stoch_acc_h[cur];
+            if (acc_r >= 0) {
+                int seen = 0;
+                for (int c = cur + 1; c < N && next < 0; ++c) {
+                    if (par[c] == cur) {
+                        if (seen == acc_r) next = c;
+                        ++seen;
+                    }
+                }
+            }
+        } else {
+            for (int c = cur + 1; c < N && next < 0; ++c)
+                if (par[c] == cur && tok[c] == p[cur]) next = c;
+        }
         if (next < 0) break;
         cur = next;
     }

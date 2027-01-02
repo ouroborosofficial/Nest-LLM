@@ -348,6 +348,213 @@ void candidate_tree(const float* lp_rows, int stride, int top, const float* h, c
     check("candidate_tree");
 }
 
+// Grow a stochastic without-replacement UBTree (n_nodes <= 32, top <= 16) from normalized `pairs` and device `ctl`.
+// Each node `u` maintains remaining un-drawn proposal weights `qw[u][k]` and expected value of its next child:
+//   opt[u] = np[u] * (sum_k qw[u][k] * p_est[u][k]) / (sum_k qw[u][k]).
+// Notice opt[u] does NOT depend on which token will be drawn next; the child index k is drawn AFTER choosing parent u,
+// making multi-round without-replacement rejection sampling 100% distribution-exact.
+__global__ void __launch_bounds__(32) candidate_tree_stoch_pairs_kernel(
+    const float* __restrict__ lp_rows, int stride, int top, const int32_t* __restrict__ anchor, int max_depth, int n_nodes,
+    DraftTree* __restrict__ out, StochTreeData* __restrict__ sdata, const StochTreeCtl* __restrict__ ctl,
+    const float* __restrict__ pairs) {
+    pdl_wait();
+    constexpr int kN = StochTreeData::kMaxNodes;
+    constexpr int kT = StochTreeData::kMaxTop;
+    __shared__ float p_est[kN][kT];
+    __shared__ float qw[kN][kT];
+    __shared__ float opt[kN];
+    __shared__ float np[kN];
+    __shared__ int32_t node_tok[kN];
+    __shared__ int32_t node_par[kN];
+    __shared__ int32_t node_dep[kN];
+    __shared__ int32_t node_k[kN];
+    __shared__ float node_edge_p[kN];
+    __shared__ uint8_t n_ch[kN];
+    __shared__ uint8_t ch_pick[kN][kT];
+
+    const int lane = (int) threadIdx.x;
+    const int32_t a0 = *anchor;
+    const StochTreeCtl c = *ctl;
+    const float gamma = c.gamma > 0.01f ? c.gamma : 0.01f;
+    const int T = top < kT ? top : kT;
+
+    if (lane < kN) {
+        opt[lane] = -1.0f;
+        np[lane] = 0.0f;
+        n_ch[lane] = 0;
+    }
+    if (lane == 0) {
+        node_tok[0] = a0;
+        node_par[0] = -1;
+        node_dep[0] = 0;
+        node_k[0] = 0;
+        np[0] = 1.0f;
+        node_edge_p[0] = 1.0f;
+        sdata->top = T;
+    }
+    __syncwarp();
+
+    auto recompute_opt = [&](int u) {
+        const float w = lane < T ? qw[u][lane] : 0.0f;
+        const float e = lane < T ? w * p_est[u][lane] : 0.0f;
+        float sw = w, se = e;
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            sw += __shfl_xor_sync(0xffffffffu, sw, o);
+            se += __shfl_xor_sync(0xffffffffu, se, o);
+        }
+        if (lane == 0) opt[u] = sw > 0.0f ? np[u] * (se / sw) : -1.0f;
+        __syncwarp();
+    };
+
+    auto expand_node = [&](int u) {
+        const int d = node_dep[u];
+        if (d >= max_depth) {
+            if (lane < kT) {
+                sdata->q_ids[u * kT + lane] = -1;
+                sdata->q_p[u * kT + lane] = 0.0f;
+            }
+            if (lane == 0) opt[u] = -1.0f;
+            __syncwarp();
+            return;
+        }
+        const float* nr = pairs + ((size_t) d * top + node_k[u]) * top;
+        const float* lprow = lp_rows + (size_t) d * stride;
+        const float v = lane < T ? nr[lane] : -INFINITY;
+        float mx = v;
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+        if (lane < kT) {
+            const int32_t cid = lane < T ? __float_as_int(lprow[2 + 2 * lane]) : -1;
+            const bool valid = lane < T && cid >= 0 && isfinite(v) && isfinite(mx);
+            const float pe = valid ? expf(v) : 0.0f;
+            const float qv = valid ? expf(gamma * (v - mx)) : 0.0f;
+            p_est[u][lane] = pe;
+            qw[u][lane] = qv;
+            sdata->q_ids[u * kT + lane] = valid ? cid : -1;
+            sdata->q_p[u * kT + lane] = qv;
+        }
+        __syncwarp();
+        recompute_opt(u);
+    };
+
+    if (max_depth > 0 && n_nodes > 1) expand_node(0);
+    else if (lane < kT) {
+        sdata->q_ids[lane] = -1;
+        sdata->q_p[lane] = 0.0f;
+    }
+
+    for (int node = 1; node < n_nodes; ++node) {
+        // Choose parent u in [0, node) maximizing opt[u] (tie-break: lower u)
+        float ov = lane < node ? opt[lane] : -2.0f;
+        int oi = lane < node ? lane : -1;
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            const float pv = __shfl_xor_sync(0xffffffffu, ov, o);
+            const int pi = __shfl_xor_sync(0xffffffffu, oi, o);
+            if (pi >= 0 && (pv > ov || (pv == ov && (oi < 0 || pi < oi)))) { ov = pv; oi = pi; }
+        }
+        const int u = (oi >= 0 && ov > 0.0f) ? oi : -1;
+        if (u >= 0) {
+            if (lane == 0) {
+                float wsum = 0.0f;
+                for (int k = 0; k < T; ++k) wsum += qw[u][k];
+                const float r = philox_uniform(c.seed, c.counter, kPhiloxTreeDraft + (uint32_t) node) * wsum;
+                float cum = 0.0f;
+                int k = -1;
+                for (int i = 0; i < T; ++i) {
+                    if (qw[u][i] <= 0.0f) continue;
+                    k = i;
+                    cum += qw[u][i];
+                    if (r < cum) break;
+                }
+                if (k < 0) k = 0;
+                const int du = node_dep[u];
+                const int32_t cid = __float_as_int(lp_rows[(size_t) du * stride + 2 + 2 * k]);
+                node_tok[node] = cid >= 0 ? cid : 0;
+                node_par[node] = u;
+                node_dep[node] = du + 1;
+                node_k[node] = k;
+                np[node] = np[u] * p_est[u][k];
+                node_edge_p[node] = p_est[u][k];
+                const uint8_t ci = n_ch[u];
+                if (ci < kT) {
+                    ch_pick[u][ci] = (uint8_t) k;
+                    n_ch[u] = (uint8_t) (ci + 1);
+                }
+                qw[u][k] = 0.0f;
+            }
+            __syncwarp();
+            recompute_opt(u);
+            if (node + 1 < n_nodes) expand_node(node);
+            else if (lane < kT) {
+                sdata->q_ids[node * kT + lane] = -1;
+                sdata->q_p[node * kT + lane] = 0.0f;
+            }
+        } else {
+            if (lane == 0) {
+                node_tok[node] = 0;
+                node_par[node] = 0;
+                node_dep[node] = 1;
+                node_k[node] = 0;
+                np[node] = 0.0f;
+                node_edge_p[node] = 0.0f;
+            }
+            if (lane < kT) {
+                sdata->q_ids[node * kT + lane] = -1;
+                sdata->q_p[node * kT + lane] = 0.0f;
+            }
+            __syncwarp();
+        }
+    }
+
+    if (lane < n_nodes) {
+        sdata->n_children[lane] = n_ch[lane];
+        for (int r = 0; r < kT; ++r) sdata->child_pick[lane * kT + r] = ch_pick[lane][r];
+    }
+    if (lane == 0) {
+        out->n_nodes = n_nodes;
+        uint32_t m[kN];
+        for (int i = 0; i < n_nodes; ++i) {
+            out->tokens[i] = node_tok[i];
+            out->parent[i] = node_par[i];
+            out->depth[i] = node_dep[i];
+            out->edge_p[i] = node_edge_p[i];
+            m[i] = (i == 0) ? 1u : (m[node_par[i]] | (1u << i));
+            out->mask[i] = m[i];
+        }
+    }
+}
+
+void candidate_tree_stoch(const float* lp_rows, int stride, int top, const float* h, const uint16_t* pred,
+                          const uint16_t* succ, int rank, const int32_t* anchor, int max_depth, int n_nodes,
+                          DraftTree* out, StochTreeData* sdata, const StochTreeCtl* ctl, void* stream,
+                          const float* u_scale, const float* c_scale, float* pairs) {
+    if (n_nodes <= 0 || n_nodes > StochTreeData::kMaxNodes || top <= 0 || top > StochTreeData::kMaxTop || rank <= 0 ||
+        rank % 32 || rank > 1024 || pairs == nullptr || sdata == nullptr || ctl == nullptr) {
+        basalt::log::error("basalt", "candidate_tree_stoch: invalid args n_nodes=%d top=%d rank=%d", n_nodes, top, rank);
+        std::exit(1);
+    }
+    const cudaStream_t st = (cudaStream_t) stream;
+    static const bool use_smem = [] {
+        const char* v = std::getenv("BASALT_CAND_SMEM");
+        return !v || !*v || (std::strcmp(v, "0") != 0 && std::strcmp(v, "off") != 0);
+    }();
+    const size_t smem_bytes = (size_t) rank * sizeof(float) + 2u * (size_t) top * (size_t) rank * sizeof(uint16_t) +
+                              3u * (size_t) top * sizeof(float);
+    if (use_smem && smem_bytes <= 48u * 1024u) {
+        launch_pdl(candidate_pairs_tree_smem_kernel, dim3((unsigned) max_depth), dim3((unsigned) (top * 32)),
+                   smem_bytes, st, lp_rows, stride, top, h, pred, succ, rank, anchor, pairs, u_scale, c_scale);
+    } else {
+        launch_pdl(candidate_pairs_kernel<true>, dim3((unsigned) top, (unsigned) max_depth),
+                   dim3((unsigned) (top * 32)), 0, st, lp_rows, stride, top, h, pred, succ, rank,
+                   anchor, pairs, SelectorRows{}, u_scale, c_scale);
+    }
+    launch_pdl(candidate_tree_stoch_pairs_kernel, dim3(1), dim3(32), 0, st, lp_rows, stride, top, anchor, max_depth,
+               n_nodes, out, sdata, ctl, (const float*) pairs);
+    check("candidate_tree_stoch");
+}
+
 __global__ void compact_tree_rec_kernel(float* __restrict__ dacc, int H, float* __restrict__ rec_h,
                                         float* __restrict__ rec_qkv, float* __restrict__ rec_gate,
                                         float* __restrict__ rec_beta, int n_gdn, int batch_stride, int C, int HV,

@@ -24,11 +24,11 @@ void Session::draft_layers(const int32_t* tok, const int32_t* bpos, const spec::
 }
 
 // The normed rows `packed` through the model's head and the selector's projection.
-void Session::draft_head(const void* packed, int rows, cudaStream_t s) {
+void Session::draft_head(const void* packed, int rows, cudaStream_t s, bool skip_lm) {
     const DraftWeights& w = m_.drafter();
     const Shared& sh = *sh_;
     const Mat& hm = m_.head();
-    product(sh, hm, sh.hraw, hm.rows, rows, packed, s);
+    if (!skip_lm) product(sh, hm, sh.hraw, hm.rows, rows, packed, s);
     // the head's plain rows score the candidates, as the release's drafter was trained (its candidate logits are
     // the head's output before the model's multiplier and softcap; those leave the model's argmax as it is, but
     // the selector's walk weighs the logprobs' spread: more drafts from the plain rows are kept); the logprobs
@@ -45,12 +45,20 @@ void Session::draft_head(const void* packed, int rows, cudaStream_t s) {
 }
 
 // A single block's best-first tree over the head's rows 0 .. B - 2 (`tok`: the block's tokens, `anchor`: its first).
-void Session::draft_tree(DraftState& ds, const int32_t* tok, const int32_t* anchor, int B, int tn, cudaStream_t s) {
+void Session::draft_tree(DraftState& ds, const int32_t* tok, const int32_t* anchor, int B, int tn, cudaStream_t s,
+                         bool stoch, bool lp_ready) {
     const DraftWeights& w = m_.drafter();
     const DraftScratch& d = sh_->draft;
-    bk::row_logprobs(sh_->hraw, B - 1, (int) g_.n_vocab, tok + 1, w.g.top_k, d.lp, d.lp_scratch, s, m_.head().rows);
-    bk::candidate_tree(d.lp, bk::kLogprobStride, w.g.top_k, d.sel, w.pred, w.succ, w.g.rank, anchor, B - 1,
-                       tn, ds.tree, s, ds.tree_scale, ds.tree_scale + kTreeNodes, d.pairs);
+    if (!lp_ready)
+        bk::row_logprobs(sh_->hraw, B - 1, (int) g_.n_vocab, tok + 1, w.g.top_k, d.lp, d.lp_scratch, s, m_.head().rows);
+    if (stoch) {
+        bk::candidate_tree_stoch(d.lp, bk::kLogprobStride, w.g.top_k, d.sel, w.pred, w.succ, w.g.rank, anchor, B - 1,
+                                 tn, ds.tree, ds.stoch, ds.stoch_ctl, s, ds.tree_scale, ds.tree_scale + kTreeNodes,
+                                 d.pairs);
+    } else {
+        bk::candidate_tree(d.lp, bk::kLogprobStride, w.g.top_k, d.sel, w.pred, w.succ, w.g.rank, anchor, B - 1,
+                           tn, ds.tree, s, ds.tree_scale, ds.tree_scale + kTreeNodes, d.pairs);
+    }
 }
 
 // A lone session's block. Its tokens and positions go to the card in one copy and its kernels read them there, so while the
@@ -60,10 +68,21 @@ void Session::draft_solo(int32_t anchor, int64_t pos, int B) {
     const DraftScratch& d = sh_->draft;
     DraftState& ds = *ds_;
     const int tn = (int) std::min<int64_t>({(int64_t) m_.tree_nodes(), (int64_t) kTreeNodes, m_.context() - pos});
+    const bool stoch = use_stoch_draft();
+    const bool use_lmq = m_.draft_lmq().ready() && (B - 1) <= bk::DraftLmQ::kMaxRows &&
+                         w.g.top_k <= bk::DraftLmQ::kMaxTop &&
+                         (size_t) sh_->R * (size_t) m_.head().rows * 4u >=
+                             bk::draft_lmq_scratch_bytes(m_.head().rows, m_.head().K);
     ds.blk_h[0] = anchor;
     std::fill(ds.blk_h + 1, ds.blk_h + B, w.g.mask_id);
     fill_positions(ds.blk_h + B, B, pos);
     cudaMemcpyAsync(ds.blk, ds.blk_h, (size_t) B * 4 * 4, cudaMemcpyHostToDevice, stream_);
+    if (stoch) {
+        ds.stoch_ctl_h->gamma = stoch_tree_gamma(sampling_.temperature);
+        ds.stoch_ctl_h->seed = sampling_.seed;
+        ds.stoch_ctl_h->counter = (++stoch_round_ * 0x9E3779B97F4A7C15ull) ^ (uint64_t) pos;
+        cudaMemcpyAsync(ds.stoch_ctl, ds.stoch_ctl_h, sizeof(bk::StochTreeCtl), cudaMemcpyHostToDevice, stream_);
+    }
     const int32_t *tok = ds.blk, *bpos = ds.blk + B;
     const bool dev = can_graph_draft(ds.from, pos, w.g.window);
     const auto pass = [&] {
@@ -73,12 +92,18 @@ void Session::draft_solo(int32_t anchor, int64_t pos, int B) {
             bk::PdlScope pdl(true, true);
             draft_layers(tok, bpos, &seg, 1, r0, B, stream_);
             wg::norm_pack(d.x + g_.n_embd, w.norm, w.g.eps, g_.n_embd, B - 1, d.act, nullptr, stream_);
-            draft_head(d.act, B - 1, stream_);
+            draft_head(d.act, B - 1, stream_, use_lmq);
+            if (use_lmq) {
+                bk::draft_lmq_screen_rescore_nvfp4(m_.draft_lmq(), m_.head().w, m_.head().scale, d.act, B - 1,
+                                                   (int) g_.n_vocab, w.g.top_k, bk::kLogprobStride, sh_->hraw, d.lp,
+                                                   stream_);
+            }
         }
-        draft_tree(ds, tok, tok, B, tn, stream_);
+        draft_tree(ds, tok, tok, B, tn, stream_, stoch, use_lmq);
     };
-    if (dev) run_solo(block_graph_, d, B, tn, pass);
+    if (dev) run_solo(stoch ? block_graph_stoch_ : block_graph_, d, B, tn, pass);
     else pass();
+    ds.stoch_ready = stoch;
 }
 
 model::Result Session::draft_batch(model::ModelSession* const* peers, const int32_t* anchors, const int64_t* pos, const int* n, int count) {
@@ -175,14 +200,35 @@ model::Result Session::draft_blocks(Session* const* ss, const int32_t* anchors, 
             auto* packed = static_cast<uint16_t*>(combine ? d.dact : d.act);
             wg::norm_pack(rows, w.norm, dg.eps, E, limit - start, packed + (size_t) (start - base) * E, nullptr, s);
             if (combine && end < act.size()) continue;
-            draft_head(packed, Rh, s);
+            const bool use_lmq = tree && m_.draft_lmq().ready() && Rh <= bk::DraftLmQ::kMaxRows &&
+                                 dg.top_k <= bk::DraftLmQ::kMaxTop &&
+                                 (size_t) sh.R * (size_t) m_.head().rows * 4u >=
+                                     bk::draft_lmq_scratch_bytes(m_.head().rows, m_.head().K);
+            draft_head(packed, Rh, s, use_lmq);
+            if (use_lmq) {
+                bk::draft_lmq_screen_rescore_nvfp4(m_.draft_lmq(), m_.head().w, m_.head().scale, packed, Rh,
+                                                   (int) V, dg.top_k, bk::kLogprobStride, sh.hraw, d.lp, s);
+            }
         }
         for (size_t a = combine ? 0 : a0; a < end; ++a) {
             const Block& b = act[a];
             DraftState& ds = *ss[b.slot]->ds_;
             if (tree) {   // draft_end offers the tree's nodes directly. Only a batch needs the separate path.
                 const int tn = (int) std::min<int64_t>({(int64_t) m_.tree_nodes(), (int64_t) kTreeNodes, m_.context() - pos[b.slot]});
-                draft_tree(ds, d.tok, ds.anchor, B, tn, s);
+                Session& sess = *ss[b.slot];
+                const bool stoch = sess.use_stoch_draft();
+                const bool use_lmq = m_.draft_lmq().ready() && Rh <= bk::DraftLmQ::kMaxRows &&
+                                     dg.top_k <= bk::DraftLmQ::kMaxTop &&
+                                     (size_t) sh.R * (size_t) m_.head().rows * 4u >=
+                                         bk::draft_lmq_scratch_bytes(m_.head().rows, m_.head().K);
+                if (stoch) {
+                    ds.stoch_ctl_h->gamma = stoch_tree_gamma(sess.sampling_.temperature);
+                    ds.stoch_ctl_h->seed = sess.sampling_.seed;
+                    ds.stoch_ctl_h->counter = (++sess.stoch_round_ * 0x9E3779B97F4A7C15ull) ^ (uint64_t) pos[b.slot];
+                    cudaMemcpyAsync(ds.stoch_ctl, ds.stoch_ctl_h, sizeof(bk::StochTreeCtl), cudaMemcpyHostToDevice, s);
+                }
+                draft_tree(ds, d.tok, ds.anchor, B, tn, s, stoch, use_lmq);
+                ds.stoch_ready = stoch;
                 continue;
             }
             const int row = b.row - base;

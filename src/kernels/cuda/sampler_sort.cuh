@@ -265,8 +265,12 @@ __device__ void sampled_tail_pair(TailShared& ts, int k, const SamplerParams& p,
             if (!found && (double) u < cum) { pi = i; found = true; }
             return found;
         });
-        out[t] = t < p.n_drawn && n_keep > 0 ? drawn_pick(ts.id, [&](int i) { return ts.e2[i]; }, n_keep, p, t, ts.id[pi])
-                                              : ts.id[pi];
+        if (t < p.n_drawn && n_keep > 0) {
+            out[t] = drawn_pick(ts.id, [&](int i) { return ts.e2[i]; }, n_keep, p, t, ts.id[pi]);
+        } else {
+            if (t < p.n_drawn && p.tree_accepted_child) p.tree_accepted_child[t] = -1;
+            out[t] = ts.id[pi];
+        }
         if (qprob != nullptr && t < nq) {
             const int q = query[t];
             float pq = 0.0f;

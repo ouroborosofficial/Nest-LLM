@@ -204,6 +204,31 @@ void candidate_tree(const float* lp_rows, int stride, int top, const float* h, c
                     int rank, const int32_t* anchor, int max_depth, int n_nodes, DraftTree* out, void* stream,
                     const float* u_scale = nullptr, const float* c_scale = nullptr, float* pairs = nullptr);
 
+/// Device-resident control block for stochastic without-replacement tree drafting (CUDA-graph-safe).
+struct StochTreeCtl {
+    float gamma = 1.0f;       // proposal sharpness multiplier relative to `pairs` log-probs: q_w[k] = exp(gamma * (nr[k] - mx))
+    uint64_t seed = 0;        // request RNG seed
+    uint64_t counter = 0;     // unique per-round draft counter
+};
+
+/// Device-resident proposal metadata for exact multi-round without-replacement tree rejection sampling.
+struct StochTreeData {
+    static constexpr int kMaxNodes = 32;
+    static constexpr int kMaxTop = 16;
+    int32_t q_ids[kMaxNodes * kMaxTop];      // [node][k]: candidate token ids for node's children
+    float q_p[kMaxNodes * kMaxTop];          // [node][k]: initial unnormalized proposal weights for node's children
+    uint8_t n_children[kMaxNodes];           // [node]: number of children of node in tree (creation order)
+    uint8_t child_pick[kMaxNodes * kMaxTop]; // [node][r]: candidate index k (0..top-1) of r-th child
+    int32_t top;                             // number of candidates per node (<= kMaxTop)
+};
+
+/// Build a stochastic without-replacement `n_nodes`-node UBTree (<= 32, top <= 16) using `pairs` + `ctl` (device ptr),
+/// emitting both `out` (DraftTree) and `sdata` (StochTreeData for exact multi-round rejection sampling).
+void candidate_tree_stoch(const float* lp_rows, int stride, int top, const float* h, const uint16_t* pred,
+                          const uint16_t* succ, int rank, const int32_t* anchor, int max_depth, int n_nodes,
+                          DraftTree* out, StochTreeData* sdata, const StochTreeCtl* ctl, void* stream,
+                          const float* u_scale = nullptr, const float* c_scale = nullptr, float* pairs = nullptr);
+
 /// Compact accepted tree path rows (`path[k] -> k` for `k = 1..L-1`, `path[k] >= k`) in `dacc` and all GDN `rec_*` buffers
 /// in a single kernel launch.
 struct TreePath {

@@ -791,6 +791,43 @@ model::Result MuseGlimmerModel::attach(const model::LoadRequest& req, std::vecto
     }
     for (auto& s : sessions)
         if (model::Result r = s->prepare(); !r.ok()) return r;
+    // Optional draft-only 1-bit sign lm_head screen + exact NVFP4 block-union rescore (100% target-lossless).
+    // Built only when full planned KV + reserve still fit with room to spare (auto) or explicitly forced.
+    const int lmq_mode = draft_lmq_mode();
+    if (lmq_mode != 0 && cards == 1 && !pack_.mx8 && has_drafter() && head_.w != nullptr &&
+        kernels::nvfp4p::fits(head_.rows, head_.K) &&
+        (head_.rows >> 7) <= kernels::DraftLmQ::kMaxVocabBlks) {
+        const core::OnDevice on0(device_of(0));
+        const uint64_t active_slots0 = std::max<uint64_t>((uint64_t) sessions.size(), 1);
+        const uint64_t per_slot0 = one_conv(0);
+        const uint64_t max_need0 = per_slot0 > 0 && active_slots0 > UINT64_MAX / per_slot0 ? UINT64_MAX : active_slots0 * per_slot0;
+        const uint64_t lmq_bytes = (uint64_t) core::cuda_malloc_bytes(kernels::draft_lmq_total_bytes(head_.rows, head_.K));
+        const uint64_t room0 = pool_room(0);
+        const bool fits_auto = room0 >= max_need0 && (room0 - max_need0) >= lmq_bytes + (16ull << 20);
+        const bool fits_force = lmq_mode == 1 && room0 >= per_slot0 + lmq_bytes + (8ull << 20);
+        if (fits_auto || fits_force) {
+            uint8_t* slab = static_cast<uint8_t*>(device_buf(kernels::draft_lmq_total_bytes(head_.rows, head_.K)));
+            if (slab) {
+                const size_t w1_off = (kernels::draft_lmq_w1_bytes(head_.rows, head_.K) + 255u) & ~(size_t) 255u;
+                lmq_.w1 = reinterpret_cast<uint32_t*>(slab);
+                lmq_.row_scl = reinterpret_cast<float*>(slab + w1_off);
+                lmq_.rows = head_.rows;
+                lmq_.K = head_.K;
+                lmq_.top_b = draft_lmq_topb();
+                kernels::draft_lmq_pack_nvfp4(head_.w, head_.scale, head_.rows, head_.K, lmq_.w1, lmq_.row_scl,
+                                              clear_streams_[0]);
+                if (cudaStreamSynchronize(clear_streams_[0]) == cudaSuccess) {
+                    basalt::log::info("basalt museglimmer",
+                                      "draft lm_head 1-bit screen READY (%.1f MiB VRAM, top_b=%d exact NVFP4 rescore, 100%% target-lossless)",
+                                      (double) kernels::draft_lmq_total_bytes(head_.rows, head_.K) / (double) kMiB,
+                                      lmq_.top_b);
+                } else {
+                    (void) cudaGetLastError();
+                    lmq_ = {};
+                }
+            }
+        }
+    }
     std::vector<core::KvFloorCheck> floors;
     uint64_t all = 0;
     const uint64_t active_slots = std::max<uint64_t>((uint64_t) sessions.size(), 1);

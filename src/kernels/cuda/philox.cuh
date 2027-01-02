@@ -15,6 +15,8 @@ enum PhiloxPurpose : uint32_t {
     kPhiloxDraft = 1,        // a drafter's drawn draft (counter: the draft's position)
     kPhiloxKeep = 2,         // the keep test of a drawn draft (counter: the row's draw index)
     kPhiloxXtc = 3,          // the xtc drop test (counter: the row's draw index)
+    kPhiloxTreeDraft = 4,    // stochastic tree child draw (purpose: 4 + node_idx, up to 35)
+    kPhiloxTreeKeep = 64,    // stochastic tree rejection round r (purpose: 64 + r, up to 79)
 };
 
 __device__ __forceinline__ void philox4x32_round(uint32_t& c0, uint32_t& c1, uint32_t& c2, uint32_t& c3, uint32_t k0,
