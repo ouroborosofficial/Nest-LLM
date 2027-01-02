@@ -5,6 +5,8 @@
 
 EDIT is one of the published forms, and PACK the model it is for:
   .npz          Q [n_embd, k] with scales [n_layers, 2] (attention, shared expert)
+                optional G [n_layers, 2, n_embd] (with optional comps ["attn", "mlp"]) folds post-norm
+                gains into each layer's basis: P = orth(G * Q)
   .npz          Q [n_embd, k] with blocks, kinds ("mix" or "ffn") and scales, one entry each
   .safetensors  B.<layer> [n_embd, k] and s.<layer> [k], for all that writes the residual in the layer
 
@@ -36,6 +38,8 @@ def writers(meta: dict) -> tuple[str, list[dict[str, list[str]]]]:
                              for layer in re.findall(r"[M*][-E]?", meta["gguf_kv"]["mistral5.layer_pattern"])]
     if meta["arch"] == "deepseek41":
         return "deepseek41", [{"mix": ["attn_output_b"], "ffn": ["ffn_down_shexp"]}] * int(meta["gguf_kv"]["deepseek41.block_count"])
+    if meta["arch"] == "museglimmer":
+        return "museglimmer", [{"mix": ["attn_output"], "ffn": ["ffn_down"]}] * int(meta["gguf_kv"]["museglimmer.block_count"])
     if meta["arch"] == "hy4flash":
         n_layers = int(meta["geometry"]["block_count"])
         n_dense = int(meta["geometry"].get("leading_dense_block_count", 0))
@@ -71,12 +75,33 @@ def edits(path: pathlib.Path):
         return
     with np.load(path, allow_pickle=False) as z:
         q, scales = z["Q"], z["scales"]
+        gains = z["G"] if "G" in z.files else None
+        if gains is not None:
+            if "comps" in z.files and z["comps"].tolist() != ["attn", "mlp"]:
+                raise SystemExit(f"{path}: comps {z['comps'].tolist()}, expected ['attn', 'mlp']")
+            if gains.ndim != 3 or gains.shape[1] != 2 or gains.shape[2] != q.shape[0]:
+                raise SystemExit(f"{path}: G has shape {gains.shape}, expected [n_layers, 2, {q.shape[0]}]")
+            if not np.allclose(q.T @ q, np.eye(q.shape[1]), atol=1e-3):
+                raise SystemExit(f"{path}: its directions are not orthonormal")
         if "blocks" in z.files:
             entries = zip(z["blocks"].tolist(), z["kinds"].tolist(), scales.tolist(), strict=True)
         else:
             entries = ((layer, kind, s) for layer, row in enumerate(scales.tolist()) for kind, s in zip(("mix", "ffn"), row, strict=True))
         for layer, kind, s in entries:
-            yield int(layer), kind, q, np.full(q.shape[1], s)
+            layer_i = int(layer)
+            basis = q
+            if gains is not None and np.any(s):
+                if kind not in ("mix", "ffn") or not 0 <= layer_i < gains.shape[0]:
+                    raise SystemExit(f"{path}: G has no entry for layer {layer_i} kind {kind!r}")
+                g = np.asarray(gains[layer_i, 0 if kind == "mix" else 1], dtype=np.float64)
+                if not np.all(np.isfinite(g)):
+                    raise SystemExit(f"{path}: G for layer {layer_i} kind {kind!r} is not finite")
+                basis_f64, r = np.linalg.qr(g[:, None] * np.asarray(q, dtype=np.float64), mode="reduced")
+                diag = np.abs(np.diag(r))
+                if diag.size == 0 or diag.min() <= 1e-8 * max(float(diag.max()), 1.0):
+                    raise SystemExit(f"{path}: G-folded basis for layer {layer_i} kind {kind!r} is rank-deficient")
+                basis = basis_f64.astype(np.float32)
+            yield layer_i, kind, basis, np.full(q.shape[1], s)
 
 
 def convert(edit: pathlib.Path, meta: dict, out: pathlib.Path) -> int:

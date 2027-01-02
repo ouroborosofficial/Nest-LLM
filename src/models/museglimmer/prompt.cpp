@@ -672,6 +672,7 @@ void PromptPath::forward(int l0, int l1, int rows, int64_t pos0, const int32_t* 
             fp4d::product(w.o.w, w.o.scale, E, qd, a4_, gs_, rows, out, E, false, st);
         }
         if (has(l, {At::O})) adapt(l, {{At::O, out}}, E, att_);
+        if (has(l, {At::OutAfter})) adapt(l, {{At::OutAfter, out}}, E, out);
         const bool mlp_adapted = has(l, {At::MlpGate, At::MlpUp, At::Down});
         const bool nvfp4_mlp = !mx8 && !mlp_adapted && !w.stq_gate.blob && !w.stq_up.blob && !w.stq_down.blob;
         if (!nvfp4_mlp) add_norm(x_, out, w.post_attn, g.post_eps, rows, E, st);
@@ -700,6 +701,7 @@ void PromptPath::forward(int l0, int l1, int rows, int64_t pos0, const int32_t* 
         } else {
             throw std::runtime_error("museglimmer prompt: mixed STQ and NVFP4 within one layer's MLP is not supported");
         }
+        if (has(l, {At::DownAfter})) adapt(l, {{At::DownAfter, mlp_}}, E, mlp_);
         const bool next_stq = (l + 1 < g.n_layers) && (mx8 || m.layer(l + 1).stq_qgkv.blob != nullptr);
         const bool moved = has(l, {At::Stream});
         if (mx8 || next_stq) {

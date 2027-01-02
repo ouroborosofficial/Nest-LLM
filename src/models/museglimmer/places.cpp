@@ -23,14 +23,22 @@ adapter::Places adapter_places(const Geometry& g) {
             q.gguf = {{b + gguf + ".weight", 0, 0, 0, 0, {}, {}}};
             q.peft = {{h + peft, 0, 0, 0, 0, {}, {}}};
         };
+        const auto after = [&](At at, const char* gguf) {
+            Place& q = p.list[(size_t) place_of(l, at)];
+            q.layer = l;
+            q.in = q.out = E;
+            q.gguf = {{b + gguf + ".output", 0, 0, 0, 0, {}, {}}};
+        };
         put(At::Q, E, qd, "attn_q", "self_attn.q_proj");
         put(At::Gate, E, qd, "attn_gate", "self_attn.gate_proj");
         put(At::K, E, kd, "attn_k", "self_attn.k_proj");
         put(At::V, E, kd, "attn_v", "self_attn.v_proj");
         put(At::O, qd, E, "attn_output", "self_attn.o_proj");
+        after(At::OutAfter, "attn_output");
         put(At::MlpGate, E, F, "ffn_gate", "mlp.gate_proj");
         put(At::MlpUp, E, F, "ffn_up", "mlp.up_proj");
         put(At::Down, F, E, "ffn_down", "mlp.down_proj");
+        after(At::DownAfter, "ffn_down");
         Place& s = p.list[(size_t) place_of(l, At::Stream)];
         s.kind = Place::Kind::Residual;
         s.layer = l;

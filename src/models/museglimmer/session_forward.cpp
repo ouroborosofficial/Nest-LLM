@@ -390,6 +390,11 @@ void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool 
         else if (w.stq_o.blob) stq_dense_gemm(dense_of(w.stq_o), x.act, true, x.tmp, E, rows, x.stq, st);
         else product(x, w.o, x.tmp, E, rows, x.act, st);
         adapt(x, l, {{At::O, x.tmp}}, E, x.act, rows, st);
+        if (touched(l, At::OutAfter)) {
+            const adapter::Step on{place_of(l, At::OutAfter), x.tmp, E};
+            adapter::window(*m_.adapters(), m_.device(), {&on, 1}, x.tmp, adapter::Num::F32, adapter::Num::F32, rows,
+                            x.io + 2 * x.R, x.ad_z, st);
+        }
         // the post-attention norm and residual, then the MLP's input
         add_norm_pack(x.x, x.tmp, w.post_attn, g_.post_eps, w.ffn_norm, g_.rms_eps, x.act, rows, E, st);
         // the MLP: gate and up in one call, their SwiGLU out fused into down (or bf16 rows for NVFP4 down)
@@ -402,6 +407,10 @@ void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool 
             stq_dense_gemm(dense_of(w.stq_up), x.act, true, up, g_.n_ff, rows, x.stq, st);
             adapt(x, l, {{At::MlpGate, x.gu}, {At::MlpUp, up}}, g_.n_ff, x.act, rows, st);
             bk::swiglu_bf16(x.gu, up, x.act_h, rows, g_.n_ff, g_.n_ff, st);
+            stq_dense_gemm(dense_of(w.stq_down), x.act_h, true, x.mlp, E, rows, x.stq, st);
+        } else if (w.stq_gate.blob && w.stq_up.blob && w.stq_down.blob && touched(l, At::DownAfter)) {
+            stq_dense_swiglu(dense_of(w.stq_gate), dense_of(w.stq_up), x.act, true, static_cast<uint16_t*>(x.act_h),
+                             nullptr, rows, x.stq, st);
             stq_dense_gemm(dense_of(w.stq_down), x.act_h, true, x.mlp, E, rows, x.stq, st);
         } else if (w.stq_gate.blob && w.stq_up.blob && w.stq_down.blob) {
             stq_dense_mlp(dense_of(w.stq_gate), dense_of(w.stq_up), dense_of(w.stq_down), x.act, true, x.mlp, E, rows,
@@ -431,6 +440,11 @@ void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool 
             else product(x, w.down, x.mlp, E, rows, x.act_h, st);
         }
         adapt(x, l, {{At::Down, x.mlp}}, E, x.act_h, rows, st);
+        if (touched(l, At::DownAfter)) {
+            const adapter::Step on{place_of(l, At::DownAfter), x.mlp, E};
+            adapter::window(*m_.adapters(), m_.device(), {&on, 1}, x.mlp, adapter::Num::F32, adapter::Num::F32, rows,
+                            x.io + 2 * x.R, x.ad_z, st);
+        }
         FfnEnd fe;
         fe.x = x.x, fe.mlp = x.mlp, fe.n_post = w.post_ffw, fe.eps_post = g_.post_eps, fe.eps = g_.rms_eps;
         if (l + 1 < g_.n_layers) {   // the next layer's attention input, or the final norm

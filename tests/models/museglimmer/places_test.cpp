@@ -30,10 +30,18 @@ int main() {
             for (const auto& s : *from) names.insert(s.name), ++named;
     check(names.size() == named, "no name stands for two places");
     const auto& gate = p.list[(size_t) place_of(1, At::Gate)];
+    const auto& out_after = p.list[(size_t) place_of(1, At::OutAfter)];
     const auto& down = p.list[(size_t) place_of(2, At::Down)];
+    const auto& down_after = p.list[(size_t) place_of(2, At::DownAfter)];
     check(gate.layer == 1 && gate.in == 6656 && gate.out == 4096 && gate.gguf[0].name == "blk.1.attn_gate.weight" &&
               gate.peft[0].name == "layers.1.self_attn.gate_proj", "the attention's gate");
+    check(out_after.layer == 1 && out_after.in == 6656 && out_after.out == 6656 &&
+              out_after.gguf[0].name == "blk.1.attn_output.output" && out_after.peft.empty(),
+          "the attention output projection edit");
     check(down.layer == 2 && down.in == 19968 && down.out == 6656 && down.peft[0].name == "layers.2.mlp.down_proj", "the MLP's down");
+    check(down_after.layer == 2 && down_after.in == 6656 && down_after.out == 6656 &&
+              down_after.gguf[0].name == "blk.2.ffn_down.output" && down_after.peft.empty(),
+          "the MLP down projection edit");
     const auto& stream = p.list[(size_t) place_of(0, At::Stream)];
     const auto& embed = p.list[(size_t) embed_place(g)];
     check(stream.kind == basalt::adapter::Place::Kind::Residual && stream.in == stream.out && embed.layer == -1 && embed.in == g.n_vocab,

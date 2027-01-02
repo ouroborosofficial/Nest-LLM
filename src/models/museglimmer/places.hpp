@@ -7,8 +7,9 @@ namespace basalt::models::museglimmer {
 
 struct Geometry;
 
-/// A layer's places. Q and Gate, K and V are rows of the one stacked projection; Stream is the residual after the layer.
-enum class At : int { Q, Gate, K, V, O, MlpGate, MlpUp, Down, Stream, kCount };
+/// A layer's places. Q and Gate, K and V are rows of the one stacked projection; OutAfter and DownAfter change what the
+/// attention output and MLP down projections write (projection edits); Stream is the residual after the layer.
+enum class At : int { Q, Gate, K, V, O, OutAfter, MlpGate, MlpUp, Down, DownAfter, Stream, kCount };
 inline int place_of(int layer, At at) { return layer * (int) At::kCount + (int) at; }
 /// The token embedding's, after every layer's.
 int embed_place(const Geometry& g);
