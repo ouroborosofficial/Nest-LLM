@@ -135,12 +135,14 @@ and they must stand at right angles to each other. The start checks this within 
 checked against each other. Their projections are added up, so directions that overlap are subtracted too much; the same direction
 twice at scale 1 is reversed, not removed.
 
-An edit published as `abliteration-edit.npz` or a `.safetensors` file of directions and strengths changes what a projection writes, not
-its weights. For Muse Glimmer 1.5, Mistral 5 Nano, DeepSeek 4.1 and Hy4-flash / Hy4.1-flash,
-`python3 tools/edit_to_gguf.py EDIT PACK.basalt OUT.gguf` makes an adapter of it (including folding per-layer post-norm gains `G`
-via `P = orth(G ⊙ Q)` when present for sandwich-norm models such as Muse Glimmer 1.5). Because the step acts on the projection's
-FP32 output rather than baking BF16 weights into a weight LoRA, the same converted GGUF applies identically to NVFP4 and STQ packs
-and keeps Muse Glimmer's fused `attn_output` epilogue and fused MLP gate+up intact.
+An edit published as `abliteration-edit.npz`, `realignment-edit.npz` or a `.safetensors` file of directions and strengths changes what
+a projection writes, not its weights. For Muse Glimmer 1.5, Mistral 5 Nano, DeepSeek 4.1 and Hy4-flash / Hy4.1-flash,
+`python3 tools/edit_to_gguf.py EDIT PACK.basalt OUT.gguf` makes an adapter of it. The converter supports shared `[n_embd, k]` and
+per-layer `[n_layers, n_embd, k]` bases, 3-component `comps = ["attn", "mlp", "rup"]` edits (independent strengths for Hy4's shared
+expert and routed latent up-projection), and optional per-layer post-norm gains `G` folded via `P = orth(G ⊙ Q)`. Because the step
+acts on the projection's FP32 output rather than baking BF16 weights into a weight LoRA, the same converted GGUF applies identically
+to NVFP4 and STQ packs (leaving Hy4's routed experts and Engram table untouched, and keeping Muse Glimmer's fused `attn_output`
+epilogue and fused MLP gate+up intact).
 
 A file that changes anything else stops the start with a line that names it: the router, the routed experts' gate and up
 projections, the hyper-connection matrices, normalization layers, the vision encoder. So do DoRA, a trained bias, whole modules
